@@ -188,6 +188,15 @@ class NeriPlayerApplication : Application(), WorkConfiguration.Provider {
                 AppContainer.playbackStatsRepo
                 AppContainer.trafficStatsRepo
             }
+            // LX Mobile 会在源列表初始化阶段准备已启用源；这里放到首屏可交互后预热，
+            // 避免首次播放时才创建 WebView、拉取脚本配置。
+            AppContainer.launchBackgroundIo {
+                AppStartupWorkGate.awaitInteractiveContentOrTimeout()
+                runCatching { AppContainer.customSourceManager.warmActive() }
+                    .onFailure { error ->
+                        NPLogger.w("NeriPlayerApplication", "自定义音源预热失败", error)
+                    }
+            }
             AppContainer.launchBackgroundIo {
                 AppStartupWorkGate.awaitInteractiveContentOrTimeout()
                 AppContainer.neteasePlaylistCacheRepo.importLegacyCaches()

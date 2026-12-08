@@ -72,6 +72,23 @@ internal suspend fun resolveNeteaseCustomAudio(
     }
 }
 
+internal suspend fun resolveNeteaseOtherSourceAudio(
+    song: SongItem,
+    manager: CustomSourceManager?,
+    quality: String
+): SongUrlResult.Success? {
+    manager ?: return null
+    return try {
+        val url = manager.resolveNeteaseViaOtherPlatforms(song, quality)
+        url?.let { customAudioResult(song, it, quality) }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        NPLogger.w("NERI-PlayerManager", "自定义音源跨平台回退失败，继续使用内置回退", error)
+        null
+    }
+}
+
 internal fun customAudioResult(song: SongItem, url: String, quality: String): SongUrlResult.Success {
     val identity = "${song.channelId}:${song.audioId}:${song.id}:$quality:$url"
     val digest = java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())

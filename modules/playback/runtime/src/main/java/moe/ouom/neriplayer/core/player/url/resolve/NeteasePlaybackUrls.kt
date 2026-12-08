@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import moe.ouom.neriplayer.common.coroutines.runCatchingNonCancellation
 import moe.ouom.neriplayer.platform.customsource.CustomSourceManager
 import moe.ouom.neriplayer.core.player.url.resolveNeteaseCustomAudio
+import moe.ouom.neriplayer.core.player.url.resolveNeteaseOtherSourceAudio
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.core.player.lifecycle.runtime.PlayerEngineHandles
@@ -145,6 +146,10 @@ internal class NeteasePlaybackUrls(
                 resolveNeteaseCustomAudio(song, manager, effectiveQuality, forceRefresh)
                     ?.let { return@withContext it }
             }
+            if (allowCustomSources && (previewFallback != null || lastFailureReason != null || requiresLogin)) {
+                resolveNeteaseOtherSourceAudio(song, manager, effectiveQuality)
+                    ?.let { return@withContext it }
+            }
             var searchedAutoBiliSource = false
             if (previewFallback != null ||
                 lastFailureReason == NeteasePlaybackResponseParser.FailureReason.NO_PERMISSION
@@ -169,6 +174,11 @@ internal class NeteasePlaybackUrls(
             if (allowCustomSources) {
                 resolveNeteaseCustomAudio(song, customSourceManager(), trafficAwarePlaybackQuality.effectiveNeteaseQuality(), forceRefresh)
                     ?.let { return@withContext it }
+                resolveNeteaseOtherSourceAudio(
+                    song,
+                    customSourceManager(),
+                    trafficAwarePlaybackQuality.effectiveNeteaseQuality()
+                )?.let { return@withContext it }
             }
             resolveNeteaseAlternateSource(song, allowLocalFallback, allowAutoBiliFallback, deferAutoBiliAlternates)
                 ?.let { return@withContext it }

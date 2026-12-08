@@ -30,21 +30,26 @@ import android.content.Context
 import android.os.SystemClock
 import moe.ouom.neriplayer.network.http.readTextBounded
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.data.model.SongItem
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.random.Random
 import moe.ouom.neriplayer.network.http.awaitResponse
 
 private const val TAG = "NERI-CustomSourceMgr"
-private const val MAX_RESOLVE_RETRIES = 2
-private const val RETRY_DELAY_BASE_MS = 1_500L
-private const val RETRY_DELAY_MAX_MS = 5_000L
+/** LX Mobile 只在候选源之间切换，不对每个平台连续做长随机退避。 */
+private const val MAX_RESOLVE_RETRIES = 0
+private const val CUSTOM_SOURCE_TIMEOUT_MS = 8_000L
+private const val OTHER_SOURCE_SEARCH_TIMEOUT_MS = 8_000L
 
 /** 解析成功 URL 的内存缓存时长: 短 TTL 即可覆盖"同一首重播/seek 刷新"的热点场景 */
 private const val URL_CACHE_TTL_MS = 15 * 60 * 1000L
@@ -56,6 +61,8 @@ class CustomSourceManager(
     private val engineMutex = Mutex()
     // 多源共存:每个启用音源各持有一个引擎,按 id 缓存
     private val engines = HashMap<String, LxScriptEngine>()
+    /** 对齐 LX Mobile 的 getOtherSourcePromises，避免预取和首播重复跑同一轮脚本。 */
+    private val inFlightNetease = ConcurrentHashMap<String, CompletableDeferred<String?>>()
 
     private data class CachedUrl(val url: String, val ts: Long)
     private val urlCache = ConcurrentHashMap<String, CachedUrl>()
@@ -82,34 +89,43 @@ class CustomSourceManager(
     fun hasActiveNeteaseSource(): Boolean = repository.activeSources.isNotEmpty()
 
     /**
-     * 按优先级排序脚本声明的平台:网易云(wy)优先,其余按常见顺序。
-     * 若脚本未声明任何平台(旧数据/探测失败),回退为仅尝试 wy。
-     */
-    private fun resolvePlatformOrder(active: CustomAudioSource): List<String> {
-        val declared = active.supportedSources.keys
-        if (declared.isEmpty()) return listOf(CustomAudioSource.LX_SOURCE_NETEASE)
-        val preferred = listOf(
-            CustomAudioSource.LX_SOURCE_NETEASE,
-            CustomAudioSource.LX_SOURCE_TENCENT,
-            CustomAudioSource.LX_SOURCE_KUGOU,
-            CustomAudioSource.LX_SOURCE_KUWO,
-            CustomAudioSource.LX_SOURCE_MIGU
-        )
-        val ordered = preferred.filter { declared.contains(it) }.toMutableList()
-        // 追加脚本声明但不在预设顺序里的其它平台
-        declared.forEach { if (!ordered.contains(it)) ordered.add(it) }
-        return ordered
-    }
-
-    /**
-     * 完全按照 LX Music 的逻辑解析歌曲 URL:
-     * 1. 构建符合 toOldMusicInfo 格式的 musicInfo
-     * 2. 按平台顺序尝试 (wy -> tx -> kg -> kw -> mg), 每个平台用脚本声明的音质
-     * 3. 单次失败后进行带随机退避的重试
+     * 只解析当前网易云源。
+     *
+     * LX Mobile 的行为是先请求当前源，当前源失败后才搜索其它平台。
+     * 因此这里不能把同一个脚本声明的 tx/kg/kw/mg 当成首轮候选，否则首次播放
+     * 会在一个脚本内串行搜索多个平台。
      * @param neteaseQualityKey NeriPlayer 的网易云音质 key
      * @return 可播放 URL,失败或无可用音源返回 null
      */
     suspend fun resolveNeteaseUrl(song: SongItem, neteaseQualityKey: String, forceRefresh: Boolean = false): String? {
+        repository.load()
+        if (forceRefresh) {
+            return resolveNeteaseUrlInternal(song, neteaseQualityKey, forceRefresh = true)
+        }
+        val requestKey = "${repository.activeSources.map { it.id }}:${song.channelId}:${song.audioId}:${song.id}:$neteaseQualityKey"
+        inFlightNetease[requestKey]?.let { return it.await() }
+        val request = CompletableDeferred<String?>()
+        val existing = inFlightNetease.putIfAbsent(requestKey, request)
+        if (existing != null) return existing.await()
+        return try {
+            resolveNeteaseUrlInternal(song, neteaseQualityKey, forceRefresh = false)
+                .also { request.complete(it) }
+        } catch (error: CancellationException) {
+            request.cancel()
+            throw error
+        } catch (error: Throwable) {
+            request.completeExceptionally(error)
+            throw error
+        } finally {
+            inFlightNetease.remove(requestKey, request)
+        }
+    }
+
+    private suspend fun resolveNeteaseUrlInternal(
+        song: SongItem,
+        neteaseQualityKey: String,
+        forceRefresh: Boolean
+    ): String? {
         repository.load()
         val actives = repository.activeSources
         if (actives.isEmpty()) return null
@@ -128,63 +144,20 @@ class CustomSourceManager(
         val baseMusicInfo = buildMusicInfo(song)
 
         for (active in actives) {
+            if (!supportsPlatform(active, CustomAudioSource.LX_SOURCE_NETEASE)) continue
             val eng = ensureEngine(active) ?: continue
-            val platforms = resolvePlatformOrder(active)
-
-            for (platform in platforms) {
-                // 网易云直接用源曲目自己的 ID;其它平台的 ID 命名空间跟网易云不通用,
-                // 必须先按歌名+歌手在目标平台搜一次,换成该平台自己的原生 ID 再解析,
-                // 否则脚本拿着网易云的数字 ID 去问酷我/QQ音乐/酷狗/咪咕必然 404。
-                val musicInfo = if (platform == CustomAudioSource.LX_SOURCE_NETEASE) {
-                    baseMusicInfo
-                } else {
-                    val match = PlatformSongMatcher.findNativeId(
-                        platform = platform,
-                        name = song.name,
-                        artist = song.artist,
-                        durationMs = song.durationMs
-                    )
-                    if (match == null) {
-                        NPLogger.d(TAG, "跨平台匹配未命中,跳过: ${active.name}/$platform name=${song.name}")
-                        continue
-                    }
-                    JSONObject(baseMusicInfo.toString()).apply {
-                        put("songmid", match.songmid)
-                        put("id", match.songmid)
-                        put("source", platform)
-                        match.extra.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
-                    }
-                }
-
-                var retries = 0
-                while (true) {
-                    val result = try {
-                        eng.resolve(source = platform, quality = lxQuality, musicInfo = musicInfo)
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        NPLogger.w(TAG, "自定义音源解析异常(${active.name}/$platform/$lxQuality)", e)
-                        LxScriptEngine.ResolveResult(null, "异常: ${e.message}", transient = true)
-                    }
-                    val url = result.url
-                    if (!url.isNullOrBlank()) {
-                        writeUrlCache(songIdKey, url)
-                        NPLogger.i(TAG, "自定义音源命中: ${active.name}/$platform quality=$lxQuality id=${song.id} retries=$retries")
-                        return url
-                    }
-                    // 确定性失败(脚本明确说没有/无版权)再试多少次都一样, 不重试
-                    if (!result.transient || retries >= MAX_RESOLVE_RETRIES) {
-                        NPLogger.d(TAG, "自定义音源放弃: ${active.name}/$platform transient=${result.transient}: ${result.detail}")
-                        break
-                    }
-                    retries++
-                    val backoffMs = Random.nextLong(RETRY_DELAY_BASE_MS, RETRY_DELAY_MAX_MS)
-                    NPLogger.d(TAG, "自定义音源重试: ${active.name}/$platform retry=$retries backoffMs=$backoffMs name=${song.name}")
-                    delay(backoffMs)
-                }
-            }
-
-            // 该音源对这首歌全是确定性失败(没有超时/网络抖动迹象) → 进入冷却, 下次解析优先跳过
-            // 曲目未命中不能使整个音源进入冷却；下一首可能仍有资源。
+            val url = resolveWithEngine(
+                active = active,
+                engine = eng,
+                platform = CustomAudioSource.LX_SOURCE_NETEASE,
+                quality = lxQuality,
+                musicInfo = baseMusicInfo,
+                timeoutMs = CUSTOM_SOURCE_TIMEOUT_MS,
+                maxRetries = MAX_RESOLVE_RETRIES
+            ) ?: continue
+            writeUrlCache(songIdKey, url)
+            NPLogger.i(TAG, "自定义音源命中: ${active.name}/wy quality=$lxQuality id=${song.id}")
+            return url
         }
         NPLogger.w(TAG, "自定义音源全部失败: id=${song.id} name=${song.name} artist=${song.artist}")
         return null
@@ -247,29 +220,20 @@ class CustomSourceManager(
         }
 
         for (active in actives) {
+            if (!supportsPlatform(active, platformKey)) continue
             val eng = ensureEngine(active) ?: continue
-            var retries = 0
-            while (true) {
-                val result = try {
-                    eng.resolve(
-                        source = platformKey,
-                        quality = lxQuality,
-                        musicInfo = baseInfo
-                    )
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    NPLogger.w(TAG, "自定义音源解析异常($platformKey/${active.name})", e)
-                    LxScriptEngine.ResolveResult(null, "异常: ${e.message}", transient = true)
-                }
-                if (!result.url.isNullOrBlank()) {
-                    writeUrlCache(cacheKey, result.url)
-                    NPLogger.i(TAG, "自定义音源命中($platformKey): ${active.name} id=${song.id}")
-                    return result.url
-                }
-                if (!result.transient || retries >= MAX_RESOLVE_RETRIES) break
-                retries++
-                delay(Random.nextLong(RETRY_DELAY_BASE_MS, RETRY_DELAY_MAX_MS))
-            }
+            val url = resolveWithEngine(
+                active = active,
+                engine = eng,
+                platform = platformKey,
+                quality = lxQuality,
+                musicInfo = baseInfo,
+                timeoutMs = CUSTOM_SOURCE_TIMEOUT_MS,
+                maxRetries = MAX_RESOLVE_RETRIES
+            ) ?: continue
+            writeUrlCache(cacheKey, url)
+            NPLogger.i(TAG, "自定义音源命中($platformKey): ${active.name} id=${song.id}")
+            return url
         }
         NPLogger.w(TAG, "自定义音源 $platformKey 解析全部失败: id=${song.id} nativeId=$nativeId")
         return null
@@ -288,28 +252,43 @@ class CustomSourceManager(
         qualityKey: String
     ): String? {
         if (song.name.isBlank()) return null
-        if (repository.activeSources.isEmpty()) return null
+        repository.load()
+        val activeSources = repository.activeSources
+        if (activeSources.isEmpty()) return null
 
+        // LX Mobile 并发搜索其它平台，再按候选顺序逐个请求 musicUrl。
+        // 搜索阶段只做一次，结果由 PlatformSongMatcher 自己缓存。
         val platformOrder = listOf(
-            CustomAudioSource.LX_SOURCE_TENCENT,
             CustomAudioSource.LX_SOURCE_KUWO,
             CustomAudioSource.LX_SOURCE_KUGOU,
+            CustomAudioSource.LX_SOURCE_TENCENT,
             CustomAudioSource.LX_SOURCE_MIGU
-        )
-        for (platform in platformOrder) {
-            val match = PlatformSongMatcher.findNativeId(
-                platform = platform,
-                name = song.name,
-                artist = song.artist,
-                durationMs = song.durationMs
-            ) ?: continue
+        ).filter { platform -> activeSources.any { supportsPlatform(it, platform) } }
+        val matches = withTimeoutOrNull(OTHER_SOURCE_SEARCH_TIMEOUT_MS) {
+            coroutineScope {
+                platformOrder.map { platform ->
+                    async(Dispatchers.IO) {
+                        platform to PlatformSongMatcher.findNativeId(
+                            platform = platform,
+                            name = song.name,
+                            artist = song.artist,
+                            durationMs = song.durationMs
+                        )
+                    }
+                }.awaitAll()
+            }
+        }.orEmpty()
+
+        for ((platform, match) in matches) {
+            if (match == null) continue
             val url = resolveSongByPlatform(
                 song = song,
                 platformKey = platform,
                 nativeId = match.songmid,
                 extra = match.extra,
                 qualityKey = qualityKey,
-                cachePrefix = "auto"
+                cachePrefix = "auto",
+                forceRefresh = false
             )
             if (!url.isNullOrBlank()) {
                 NPLogger.i(
@@ -321,6 +300,47 @@ class CustomSourceManager(
         }
         NPLogger.w(TAG, "网易云自动切换平台全部失败: id=${song.id} name=${song.name}")
         return null
+    }
+
+    private fun supportsPlatform(source: CustomAudioSource, platform: String): Boolean {
+        return source.supportedSources.isEmpty() || source.supportedSources.containsKey(platform)
+    }
+
+    private suspend fun resolveWithEngine(
+        active: CustomAudioSource,
+        engine: LxScriptEngine,
+        platform: String,
+        quality: String,
+        musicInfo: JSONObject,
+        timeoutMs: Long,
+        maxRetries: Int
+    ): String? {
+        var attempt = 0
+        while (true) {
+            val startedAt = SystemClock.elapsedRealtime()
+            val result = try {
+                engine.resolve(
+                    source = platform,
+                    quality = quality,
+                    musicInfo = musicInfo,
+                    timeoutMs = timeoutMs
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                NPLogger.w(TAG, "自定义音源解析异常(${active.name}/$platform)", error)
+                LxScriptEngine.ResolveResult(null, "异常: ${error.message}", transient = true)
+            }
+            NPLogger.d(
+                TAG,
+                "自定义音源阶段: source=${active.name}, platform=$platform, " +
+                    "elapsedMs=${SystemClock.elapsedRealtime() - startedAt}, " +
+                    "ok=${!result.url.isNullOrBlank()}, transient=${result.transient}"
+            )
+            if (!result.url.isNullOrBlank()) return result.url
+            if (!result.transient || attempt >= maxRetries) return null
+            attempt++
+        }
     }
 
     /** Validate the LX header without executing the script or rejecting obfuscated code. */
@@ -486,6 +506,7 @@ class CustomSourceManager(
 
     /** 预热:提前构建/初始化所有启用音源的引擎,让首次播放不必等待配置拉取。 */
     suspend fun warmActive() {
+        repository.load()
         repository.activeSources.forEach { active ->
             runCatching { ensureEngine(active) }
         }
