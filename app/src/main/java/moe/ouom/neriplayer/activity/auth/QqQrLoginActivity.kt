@@ -58,6 +58,9 @@ import moe.ouom.neriplayer.network.weblogin.ForegroundWebLoginGuard
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.util.platform.lockPortraitIfPhone
 import android.webkit.WebStorage
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import moe.ouom.neriplayer.platform.auth.PlatformLoginCookies
 
 class QqQrLoginActivity : ComponentActivity() {
 
@@ -73,6 +76,7 @@ class QqQrLoginActivity : ComponentActivity() {
     }
 
     private lateinit var webView: WebView
+    private var loginWindows: MusicLoginWindows? = null
     private var foregroundWebLoginToken: AutoCloseable? = null
     private var hasReturned = false
     private val pollHandler = Handler(Looper.getMainLooper())
@@ -80,11 +84,7 @@ class QqQrLoginActivity : ComponentActivity() {
         override fun run() {
             if (hasReturned || !this@QqQrLoginActivity::webView.isInitialized) return
             val cookies = readCookieForDomains(LOGIN_COOKIE_DOMAINS)
-            val hasUin = !cookies["uin"].isNullOrBlank()
-            val hasTicket = !cookies["qm_keyst"].isNullOrBlank() ||
-                !cookies["p_skey"].isNullOrBlank() ||
-                !cookies["skey"].isNullOrBlank()
-            if (hasUin && hasTicket) {
+            if (PlatformLoginCookies.hasQq(cookies)) {
                 NPLogger.d(LOG_TAG, "QQ login detected via cookies, keys=${cookies.keys}")
                 finishWithCookies(cookies)
                 return
@@ -94,15 +94,15 @@ class QqQrLoginActivity : ComponentActivity() {
     }
 
     private val LOGIN_COOKIE_DOMAINS = listOf(
-        ".qq.com",
         "qq.com",
+        "ssl.ptlogin2.qq.com",
         "y.qq.com",
-        "u.y.qq.com",
-        "ssl.ptlogin2.qq.com"
+        "u.y.qq.com"
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installLoginRoute()
         lockPortraitIfPhone()
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -143,6 +143,7 @@ class QqQrLoginActivity : ComponentActivity() {
 
     override fun onDestroy() {
         pollHandler.removeCallbacks(pollRunnable)
+        loginWindows?.close()
         if (this::webView.isInitialized) {
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.destroy()
@@ -185,26 +186,15 @@ class QqQrLoginActivity : ComponentActivity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(true)
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             // 伪装桌面浏览器 UA: 避免腾讯把 WebView 识别为移动端壳并引导跳转系统浏览器
             settings.userAgentString = QQ_LOGIN_DESKTOP_UA
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            webChromeClient = object : WebChromeClient() {
-                // 登录弹窗/跳转通过 window.open 打开时, 拦截到当前 WebView 内, 避免跳系统浏览器
-                override fun onCreateWindow(
-                    view: WebView?,
-                    isDialog: Boolean,
-                    isUserGesture: Boolean,
-                    resultMsg: Message?
-                ): Boolean {
-                    NPLogger.d(LOG_TAG, "onCreateWindow intercepted, loading in current WebView")
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                    transport.webView = view ?: return false
-                    resultMsg.sendToTarget()
-                    return true
-                }
-            }
+            webChromeClient = MusicLoginWindows(this).also { loginWindows = it }
             webViewClient = InnerClient()
         }
         webView.resumeTimers()
@@ -242,9 +232,7 @@ class QqQrLoginActivity : ComponentActivity() {
         try {
             CookieManager.getInstance().flush()
             val map = readCookieForDomains(LOGIN_COOKIE_DOMAINS)
-            val hasUin = !map["uin"].isNullOrBlank()
-            val hasTicket = !map["qm_keyst"].isNullOrBlank() || !map["p_skey"].isNullOrBlank()
-            if (!hasUin || !hasTicket) {
+            if (!PlatformLoginCookies.hasQq(map)) {
                 NPLogger.w(LOG_TAG, "QQ login cookie incomplete, keys=${map.keys}")
                 webView.evaluateJavascript("window.alert('Cookie 未完整, 请确认已登录后重试')", null)
                 return
@@ -327,7 +315,7 @@ class QqQrLoginActivity : ComponentActivity() {
         if (!webView.url.isNullOrBlank()) {
             webView.stopLoading()
         }
-        webView.loadUrl(loginUrl)
+        lifecycleScope.launch { webView.loadLoginUrl(loginUrl) }
     }
 
     private fun readCookieForDomains(domains: List<String>): Map<String, String> {
@@ -347,7 +335,7 @@ class QqQrLoginActivity : ComponentActivity() {
                     }
                 }
         }
-        return result
+        return PlatformLoginCookies.qq(result)
     }
 
     private inner class InnerClient : WebViewClient() {
@@ -375,11 +363,7 @@ class QqQrLoginActivity : ComponentActivity() {
             if (url?.startsWith("https://y.qq.com") == true) {
                 CookieManager.getInstance().flush()
                 val cookies = readCookieForDomains(LOGIN_COOKIE_DOMAINS)
-                val hasUin = !cookies["uin"].isNullOrBlank()
-                val hasTicket = !cookies["qm_keyst"].isNullOrBlank() ||
-                    !cookies["p_skey"].isNullOrBlank() ||
-                    !cookies["skey"].isNullOrBlank()
-                if (hasUin && hasTicket) {
+                if (PlatformLoginCookies.hasQq(cookies)) {
                     NPLogger.d(LOG_TAG, "QQ login detected on y.qq.com page")
                     finishWithCookies(cookies)
                 }

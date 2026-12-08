@@ -65,16 +65,12 @@ data class QqAuthBundle(
     val savedAt: Long = 0L
 ) {
     fun hasLoginCookies(): Boolean {
-        return !cookies["uin"].isNullOrBlank() && (
-            !cookies["qm_keyst"].isNullOrBlank() ||
-                !cookies["p_skey"].isNullOrBlank() ||
-                !cookies["skey"].isNullOrBlank()
-            )
+        return moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasQq(cookies)
     }
 
     fun normalized(savedAt: Long = this.savedAt): QqAuthBundle {
         return copy(
-            cookies = LinkedHashMap(sanitizePlatformCookies(cookies)),
+            cookies = LinkedHashMap(moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.qq(cookies)),
             savedAt = savedAt
         )
     }

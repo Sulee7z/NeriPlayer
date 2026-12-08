@@ -39,7 +39,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import moe.ouom.neriplayer.platform.bilibili.api.auth.BiliCookieSession
 import moe.ouom.neriplayer.platform.bilibili.api.auth.BiliCookieSource
+import moe.ouom.neriplayer.platform.bilibili.api.auth.biliLoginAccountMid
 import moe.ouom.neriplayer.platform.bilibili.api.comment.BiliCommentApi
+import moe.ouom.neriplayer.platform.bilibili.api.history.BiliHistoryApi
+import moe.ouom.neriplayer.data.model.bilibili.playback.BiliPlayHistoryTarget
 import moe.ouom.neriplayer.platform.bilibili.api.http.BILI_WEB_REFERER
 import moe.ouom.neriplayer.platform.bilibili.api.http.BILI_WEB_USER_AGENT
 import moe.ouom.neriplayer.data.model.bilibili.collection.CollectionArchiveItem
@@ -49,6 +52,8 @@ import moe.ouom.neriplayer.data.model.bilibili.collection.FavFolder
 import moe.ouom.neriplayer.data.model.bilibili.collection.FavResourceItem
 import moe.ouom.neriplayer.data.model.bilibili.collection.FavResourcePage
 import moe.ouom.neriplayer.data.model.bilibili.collection.SeriesArchivePage
+import moe.ouom.neriplayer.data.model.bilibili.collection.BiliWatchLaterItem
+import moe.ouom.neriplayer.data.model.bilibili.collection.BiliWatchLaterPage
 import moe.ouom.neriplayer.data.model.bilibili.music.BiliMusicHotVideo
 import moe.ouom.neriplayer.data.model.bilibili.music.BiliMusicRankPeriod
 import moe.ouom.neriplayer.data.model.bilibili.music.BiliMusicRankSong
@@ -59,6 +64,7 @@ import moe.ouom.neriplayer.data.model.bilibili.playback.Durl
 import moe.ouom.neriplayer.data.model.bilibili.playback.FlacAudio
 import moe.ouom.neriplayer.data.model.bilibili.playback.PlayInfo
 import moe.ouom.neriplayer.data.model.bilibili.playback.PlayOptions
+import moe.ouom.neriplayer.data.model.bilibili.search.SearchUploaderPage
 import moe.ouom.neriplayer.data.model.bilibili.search.SearchVideoItem
 import moe.ouom.neriplayer.data.model.bilibili.search.SearchVideoPage
 import moe.ouom.neriplayer.data.model.bilibili.uploader.UploaderContentPage
@@ -75,6 +81,7 @@ import moe.ouom.neriplayer.platform.bilibili.api.parser.parseBiliUploaderVideoPa
 import moe.ouom.neriplayer.platform.bilibili.api.stream.prioritizeBiliStreamUrls
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.network.proxy.DynamicProxySelector
+import moe.ouom.neriplayer.network.proxy.NetworkDns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -107,6 +114,7 @@ class BiliClient(
 
         // 搜索 (WBI)
         private const val SEARCH_TYPE_URL = "https://api.bilibili.com/x/web-interface/wbi/search/type"
+        private val SEARCH_HIGHLIGHT = Regex("""(?i)</?em\b[^>]*>""")
 
         // 点赞近况
         private const val HAS_LIKE_URL = "https://api.bilibili.com/x/web-interface/archive/has/like"
@@ -123,6 +131,7 @@ class BiliClient(
         private const val SPACE_SEASONS_SERIES_URL =
             "https://api.bilibili.com/x/polymer/web-space/seasons_series_list"
         private const val SERIES_ARCHIVES_URL = "https://api.bilibili.com/x/series/archives"
+        private const val WATCH_LATER_URL = "https://api.bilibili.com/x/v2/history/toview/web"
         private const val PAGELIST_URL = "https://api.bilibili.com/x/player/pagelist"
         private const val PLAYER_WBI_V2_URL = "https://api.bilibili.com/x/player/wbi/v2"
         private const val MUSIC_RANK_PERIOD_URL =
@@ -174,6 +183,9 @@ class BiliClient(
         /** 收藏夹内容接口文档定义的最大分页尺寸 */
         private const val FAV_CONTENT_PAGE_SIZE = 20
 
+        /** 稍后再看接口分页尺寸, 与 Web 端一致 */
+        private const val WATCH_LATER_PAGE_SIZE = 20
+
         /** 合集内容接口默认分页尺寸 */
         private const val COLLECTION_ARCHIVE_PAGE_SIZE = 30
 
@@ -203,11 +215,13 @@ class BiliClient(
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .connectTimeout(10, TimeUnit.SECONDS)
+        .dns(NetworkDns)
         .proxySelector(DynamicProxySelector)
         .build()
 
     private val cookieSession = BiliCookieSession(cookieRepo, http)
     private val comments = BiliCommentApi(cookieRepo, cookieSession, http)
+    private val history = BiliHistoryApi(cookieRepo, http)
     // 字幕 CDN 直接返回文件内容, 关闭重定向避免 Cookie 被带到其他主机
     private val subtitleHttp: OkHttpClient = http.newBuilder()
         .callTimeout(SUBTITLE_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -398,6 +412,9 @@ class BiliClient(
 
     // 搜索 //
 
+    suspend fun searchMusicVideos(keyword: String, page: Int = 1): SearchVideoPage =
+        searchVideos(keyword = keyword, page = page, tids = MUSIC_ZONE_RID)
+
     suspend fun searchVideos(
         keyword: String,
         page: Int = 1,
@@ -413,20 +430,20 @@ class BiliClient(
             "tids" to tids.toString(),
             "page" to page.toString()
         )
-        val jo = getJsonWbi(SEARCH_TYPE_URL, params)
-        val data = jo.optJSONObject("data") ?: JSONObject()
+        val data = getJsonWbi(SEARCH_TYPE_URL, params).requireSuccessfulData("video search")
         val itemsArr = data.optJSONArray("result") ?: JSONArray()
         val items = ArrayList<SearchVideoItem>(itemsArr.length())
         for (i in 0 until itemsArr.length()) {
             val it = itemsArr.optJSONObject(i) ?: continue
             if (it.optString("type") != "video") continue
             val aid = it.optLong("aid")
-            val bvid = it.optString("bvid")
-            val titleHtml = it.optString("title")
-            val titlePlain = stripHtml(titleHtml)
-            val author = it.optString("author")
+            val bvid = it.searchString("bvid").ifBlank { BiliVideoIdCodec.aidToBvid(aid) }
+            val titleHtml = it.searchString("title")
+            val titlePlain = plainSearchText(titleHtml)
+            if (aid <= 0L || titlePlain.isBlank()) continue
+            val author = plainSearchText(it.searchString("author"))
             val mid = it.optLong("mid")
-            val cover = ensureHttps(it.optString("pic"))
+            val cover = normalizeCoverUrl(it.searchString("pic"))
             val durationSec = parseDurationToSeconds(it.optString("duration"))
             val play = it.optLongOrNull("play")
             val pubdate = it.optLongOrNull("pubdate")
@@ -452,6 +469,50 @@ class BiliClient(
             items = items
         )
     }
+
+    suspend fun searchUploaders(keyword: String, page: Int = 1): SearchUploaderPage =
+        withContext(Dispatchers.IO) {
+            val data = getJsonWbi(
+                SEARCH_TYPE_URL,
+                mapOf("search_type" to "bili_user", "keyword" to keyword, "page" to page.toString())
+            ).requireSuccessfulData("uploader search")
+            val results = data.optJSONArray("result") ?: JSONArray()
+            val uploaders = buildList {
+                for (index in 0 until results.length()) {
+                    val item = results.optJSONObject(index) ?: continue
+                    if (item.optString("type") != "bili_user") continue
+                    val mid = item.optLong("mid")
+                    val name = plainSearchText(item.searchString("uname"))
+                    if (mid <= 0L || name.isBlank()) continue
+                    add(
+                        UploaderProfile(
+                            mid = mid,
+                            name = name,
+                            faceUrl = normalizeCoverUrl(item.searchString("upic")),
+                            sign = plainSearchText(item.searchString("usign")),
+                            topPhotoUrl = ""
+                        )
+                    )
+                }
+            }
+            SearchUploaderPage(
+                page = data.optInt("page", page),
+                numPages = data.optInt("numPages", 1),
+                items = uploaders
+            )
+        }
+
+    private fun JSONObject.searchString(key: String): String = (opt(key) as? String).orEmpty()
+
+    private fun plainSearchText(raw: String): String = raw.replace(SEARCH_HIGHLIGHT, "")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'", ignoreCase = true)
+        .replace("&nbsp;", "\u00a0")
+        .replace("&amp;", "&")
 
     // UP 主空间 //
 
@@ -833,6 +894,71 @@ class BiliClient(
         restPages.copy(
             items = (firstPage.items + restPages.items)
                 .distinctBy { it.bvid.ifBlank { it.aid.toString() } }
+        )
+    }
+
+    // 稍后再看 //
+
+    /** 当前 Cookie 对应的登录账号 mid, 稍后再看等按账号取数据的接口用它确认归属 */
+    fun loginAccountMid(): Long? = biliLoginAccountMid(cookieRepo.getCookiesOnce())
+
+    /** 获取稍后再看分页, 需要登录 */
+    suspend fun getWatchLaterPage(
+        page: Int = 1,
+        pageSize: Int = WATCH_LATER_PAGE_SIZE
+    ): BiliWatchLaterPage = withContext(Dispatchers.IO) {
+        val jo = getJsonWbi(
+            WATCH_LATER_URL,
+            mapOf(
+                "pn" to page.toString(),
+                "ps" to pageSize.toString(),
+                "viewed" to "0",
+                "key" to "",
+                "asc" to "false",
+                "need_split" to "true",
+                "web_location" to "333.881"
+            )
+        )
+        parseWatchLaterPage(jo.requireSuccessfulData("watch later"))
+    }
+
+    /** 获取全部稍后再看, 并报告是否有分页没拿到 */
+    suspend fun getAllWatchLaterItemsResult(): BiliPagedItems<BiliWatchLaterItem> =
+        withContext(Dispatchers.IO) {
+            val firstPage = getWatchLaterPage(page = 1)
+            val totalPages = (firstPage.count + WATCH_LATER_PAGE_SIZE - 1) / WATCH_LATER_PAGE_SIZE
+            if (totalPages <= 1) return@withContext BiliPagedItems(firstPage.items)
+
+            val restPages = fetchPagesInChunks(2..totalPages) { page ->
+                getWatchLaterPage(page = page).items
+            }
+            restPages.copy(items = (firstPage.items + restPages.items).distinctBy { it.bvid })
+        }
+
+    private fun parseWatchLaterPage(data: JSONObject): BiliWatchLaterPage {
+        val list = data.optJSONArray("list") ?: JSONArray()
+        val items = ArrayList<BiliWatchLaterItem>(list.length())
+        for (i in 0 until list.length()) {
+            val o = list.optJSONObject(i) ?: continue
+            if (o.optBoolean("is_pgc") || o.optBoolean("is_pugv")) continue
+            val aid = o.optLong("aid")
+            val bvid = o.optString("bvid")
+            val title = o.optString("title")
+            if (aid <= 0L || bvid.isBlank() || title.isBlank()) continue
+            val owner = o.optJSONObject("owner")
+            items += BiliWatchLaterItem(
+                aid = aid,
+                bvid = bvid,
+                title = title,
+                coverUrl = normalizeCoverUrl(o.optString("pic")),
+                durationSec = o.optInt("duration"),
+                uploaderMid = owner?.optLong("mid") ?: 0L,
+                uploaderName = owner?.optString("name").orEmpty()
+            )
+        }
+        return BiliWatchLaterPage(
+            count = data.optInt("count", list.length()).coerceAtLeast(list.length()),
+            items = items
         )
     }
 
@@ -1789,5 +1915,13 @@ class BiliClient(
 
     suspend fun setVideoCommentLiked(aid: Long, commentId: String, liked: Boolean): JSONObject =
         comments.setVideoCommentLiked(aid, commentId, liked)
+
+    // 观看历史 //
+
+    suspend fun hasPlayHistoryLogin(): Boolean = history.hasLogin()
+
+    /** [playedSec] 为 -1 表示已看完 */
+    suspend fun reportPlayHeartbeat(target: BiliPlayHistoryTarget, playedSec: Long) =
+        history.reportHeartbeat(target, playedSec)
 
 }

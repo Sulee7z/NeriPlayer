@@ -16,6 +16,7 @@ import moe.ouom.neriplayer.core.player.usb.route.PlayerManagerUsbSinkRoutePort
 import moe.ouom.neriplayer.data.model.SongItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.ArgumentMatchers.anyBoolean
@@ -73,9 +74,42 @@ class PlayerManagerPlaybackQualityPortTest {
             assertFalse(refreshRequest().resumePlaybackAfterRefresh)
         }
 
+    @Test
+    fun `quality refresh during an active cast re-casts instead of reloading the stopped local player`() =
+        withPlaybackState(playWhenReady = false, isPlaying = false, resumeRequested = true) { player ->
+            val previousRefresher = PlayerManagerPlaybackQualityPort.activeCastRefresher
+            val recast = mutableListOf<SongItem>()
+            try {
+                PlayerManagerPlaybackQualityPort.activeCastRefresher = { song -> recast += song; true }
+                PlayerManagerPlaybackQualityPort.refreshCurrentSong(PlaybackAudioSource.NETEASE, "quality_changed")
+
+                assertEquals(listOf(450L), recast.map { it.id })
+                assertNull(PlayerManager.urlRefresh.inFlightSemantics())
+                verify(player, never()).play()
+            } finally {
+                PlayerManagerPlaybackQualityPort.activeCastRefresher = previousRefresher
+            }
+        }
+
+    @Test
+    fun `quality refresh for another source leaves the current song alone`() =
+        withPlaybackState(playWhenReady = true, isPlaying = true, resumeRequested = true) {
+            val previousRefresher = PlayerManagerPlaybackQualityPort.activeCastRefresher
+            var recastCalls = 0
+            try {
+                PlayerManagerPlaybackQualityPort.activeCastRefresher = { recastCalls++; true }
+                PlayerManagerPlaybackQualityPort.refreshCurrentSong(PlaybackAudioSource.BILIBILI, "quality_changed")
+
+                assertEquals(0, recastCalls)
+                assertNull(PlayerManager.urlRefresh.inFlightSemantics())
+            } finally {
+                PlayerManagerPlaybackQualityPort.activeCastRefresher = previousRefresher
+            }
+        }
+
     private suspend fun refreshRequest(): RefreshRequestSemantics {
         PlayerManagerPlaybackQualityPort.refreshCurrentSong(PlaybackAudioSource.NETEASE, "quality_changed")
-        return requireNotNull(PlayerManager.urlRefreshController.currentSemantics())
+        return requireNotNull(PlayerManager.urlRefresh.inFlightSemantics())
     }
 
     private fun withPlaybackState(
@@ -85,19 +119,17 @@ class PlayerManagerPlaybackQualityPortTest {
         check: suspend (ExoPlayer) -> Unit
     ) = runTest {
         val manager = PlayerManager
-        val playerField = PlayerManager::class.java.getDeclaredField("player").apply { isAccessible = true }
-        val previousPlayer = playerField.get(null)
-        val applicationField = PlayerManager::class.java.getDeclaredField("application").apply { isAccessible = true }
-        val previousApplication = applicationField.get(null)
+        val previousPlayer = PlayerManager.engine.playerForTest
+        val previousApplication = PlayerManager.engine.applicationForTest
         val previousIoScope = manager.ioScope
-        val previousSong = manager._currentSongFlow.value
-        val previousAudioInfo = manager._currentPlaybackAudioInfo.value
+        val previousSong = manager.currentSongFlow.value
+        val previousAudioInfo = manager.currentMedia.audioInfo.value
         val previousResumeRequested = manager.resumePlaybackRequested
-        val previousRefreshKey = manager.lastUrlRefreshKey
-        val previousRefreshAtMs = manager.lastUrlRefreshAtMs
-        val previousMuteVolume = manager.audioRouteMuteRestoreVolume
-        val previousExplicitMuteRestore = manager.audioRouteMuteRequiresExplicitRestore
-        val previousMuteSuppressed = manager._audioRouteMuteSuppressedFlow.value
+        val previousRefreshKey = manager.urlRefresh.lastRefreshKey
+        val previousRefreshAtMs = manager.urlRefresh.lastRefreshAtMs
+        val previousMuteVolume = manager.playbackVolume.audioRouteMuteRestoreVolume
+        val previousExplicitMuteRestore = manager.playbackVolume.audioRouteMuteRequiresExplicitRestore
+        val previousMuteSuppressed = manager.audioRouteMuteSuppressedFlow.value
         val player = mock(ExoPlayer::class.java)
         var actualPlayWhenReady = playWhenReady
         var actualIsPlaying = isPlaying
@@ -115,11 +147,10 @@ class PlayerManagerPlaybackQualityPortTest {
 
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         try {
-            manager.player = player
-            manager.application = mock(Application::class.java)
+            manager.engine.installForTest(player = player, application = mock(Application::class.java))
             // 只检查真实 Port 创建的刷新请求，解析任务留在调度器中并在结束时取消
-            manager.ioScope = backgroundScope
-            manager._currentSongFlow.value = SongItem(
+            manager.runtimeSession.installForTest(ioScope = backgroundScope)
+            manager.nowPlaying.publishCurrentSong(SongItem(
                 id = 450L,
                 name = "Quality refresh",
                 artist = "Test artist",
@@ -127,25 +158,23 @@ class PlayerManagerPlaybackQualityPortTest {
                 albumId = 0L,
                 durationMs = 60_000L,
                 coverUrl = null
-            )
-            manager._currentPlaybackAudioInfo.value = PlaybackAudioInfo(PlaybackAudioSource.NETEASE)
-            manager.updateResumePlaybackRequested(resumeRequested)
-            manager.audioRouteMuteRestoreVolume = null
-            manager.audioRouteMuteRequiresExplicitRestore = false
+            ))
+            manager.currentMedia.publishAudioInfo(PlaybackAudioInfo(PlaybackAudioSource.NETEASE))
+            manager.playbackResume.updateResumeRequested(resumeRequested)
+            manager.playbackVolume.overrideAudioRouteMuteForTest(restoreVolume = null)
+            manager.playbackVolume.overrideAudioRouteMuteForTest(requiresExplicitRestore = false)
             check(player)
         } finally {
-            manager.urlRefreshController.cancelCurrent()
-            manager.ioScope = previousIoScope
-            manager._currentSongFlow.value = previousSong
-            manager._currentPlaybackAudioInfo.value = previousAudioInfo
-            manager.updateResumePlaybackRequested(previousResumeRequested)
-            manager.lastUrlRefreshKey = previousRefreshKey
-            manager.lastUrlRefreshAtMs = previousRefreshAtMs
-            manager.audioRouteMuteRestoreVolume = previousMuteVolume
-            manager.audioRouteMuteRequiresExplicitRestore = previousExplicitMuteRestore
-            manager._audioRouteMuteSuppressedFlow.value = previousMuteSuppressed
-            playerField.set(null, previousPlayer)
-            applicationField.set(null, previousApplication)
+            manager.urlRefresh.cancelInFlight()
+            manager.runtimeSession.installForTest(ioScope = previousIoScope)
+            manager.nowPlaying.publishCurrentSong(previousSong)
+            manager.currentMedia.publishAudioInfo(previousAudioInfo)
+            manager.playbackResume.updateResumeRequested(previousResumeRequested)
+            manager.urlRefresh.restoreCooldownForTest(previousRefreshKey, previousRefreshAtMs)
+            manager.playbackVolume.overrideAudioRouteMuteForTest(restoreVolume = previousMuteVolume)
+            manager.playbackVolume.overrideAudioRouteMuteForTest(requiresExplicitRestore = previousExplicitMuteRestore)
+            manager.playbackVolume.overrideAudioRouteMuteForTest(suppressed = previousMuteSuppressed)
+            PlayerManager.engine.installForTest(player = previousPlayer, application = previousApplication)
             Dispatchers.resetMain()
         }
     }

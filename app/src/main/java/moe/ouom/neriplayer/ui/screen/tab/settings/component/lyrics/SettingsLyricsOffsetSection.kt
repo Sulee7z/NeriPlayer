@@ -162,24 +162,24 @@ internal fun SettingsLyricsSection(
                     highlightPulse = highlightPulse,
                     onHighlightFinished = onHighlightFinished
                 )
+                LiveUpdateLyricsSetting(
+                    repository = autoSettingsRepository,
+                    highlightTargetId = highlightTargetId,
+                    highlightPulse = highlightPulse,
+                    onHighlightFinished = onHighlightFinished,
+                )
                 DynamicIslandLyricsSetting(
                     repository = settingsRepository,
                     highlightTargetId = highlightTargetId,
                     highlightPulse = highlightPulse,
                     onHighlightFinished = onHighlightFinished
                 )
-                XiaomiSuperIslandLyricsSetting(
+                VendorLyricSurfaceSettings(
                     autoSettingsRepository = autoSettingsRepository,
                     settingsRepository = settingsRepository,
                     highlightTargetId = highlightTargetId,
                     highlightPulse = highlightPulse,
                     onHighlightFinished = onHighlightFinished
-                )
-                ColorOsLockscreenLyricsSetting(
-                    repository = autoSettingsRepository,
-                    highlightTargetId = highlightTargetId,
-                    highlightPulse = highlightPulse,
-                    onHighlightFinished = onHighlightFinished,
                 )
                 BluetoothMetadataModeSetting(
                     repository = settingsRepository,
@@ -288,6 +288,30 @@ internal fun SettingsLyricsSection(
             }
         }
     }
+}
+
+/** 厂商私有的歌词展示入口 */
+@Composable
+private fun VendorLyricSurfaceSettings(
+    autoSettingsRepository: AutoSettingsRepository,
+    settingsRepository: SettingsRepository,
+    highlightTargetId: String?,
+    highlightPulse: Int,
+    onHighlightFinished: (() -> Unit)?
+) {
+    XiaomiSuperIslandLyricsSetting(
+        autoSettingsRepository = autoSettingsRepository,
+        settingsRepository = settingsRepository,
+        highlightTargetId = highlightTargetId,
+        highlightPulse = highlightPulse,
+        onHighlightFinished = onHighlightFinished
+    )
+    ColorOsLockscreenLyricsSetting(
+        repository = autoSettingsRepository,
+        highlightTargetId = highlightTargetId,
+        highlightPulse = highlightPulse,
+        onHighlightFinished = onHighlightFinished,
+    )
 }
 
 @Composable

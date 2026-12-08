@@ -6,6 +6,7 @@ import moe.ouom.neriplayer.data.settings.generated.AutoSettingsMetadata
 import moe.ouom.neriplayer.data.settings.generated.AutoSettingsSections
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.common.search.SearchTextMatcher
+import moe.ouom.neriplayer.ui.screen.tab.settings.component.playback.PLAYBACK_LOUDNESS_SOURCE_OFFSETS_TARGET_ID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -100,6 +101,17 @@ class SettingsPageTest {
     }
 
     @Test
+    fun floatingLyricsDetailPagesAreNestedUnderExternalLyrics() {
+        listOf(SettingsPage.FloatingLyricsStyle, SettingsPage.FloatingLyricsPosition).forEach { page ->
+            assertEquals(SettingsPage.ExternalLyrics, page.backTargetPage())
+            assertTrue(SettingsHomePageGroups.none { page in it })
+        }
+        val floatingSwitch = AutoSettingsMetadata.settings.first { it.keyName == "floating_lyrics_enabled" }
+        assertEquals(SettingsPage.ExternalLyrics, floatingSwitch.settingsPage())
+        assertEquals(1, settingsSearchScrollAnchor(SettingsPage.ExternalLyrics, floatingSwitch.searchTargetId()).itemIndex)
+    }
+
+    @Test
     fun accountsPageIsPinnedAsTheFirstHomeItem() {
         assertEquals(SettingsPage.Accounts, SettingsHomePageGroups.first().first())
     }
@@ -161,6 +173,16 @@ class SettingsPageTest {
 
         assertEquals(SettingsPage.PlaybackSource, autoSourceSwitch.settingsPage())
         assertEquals(SettingsPage.PlaybackSource, localSourceFallback.settingsPage())
+    }
+
+    @Test
+    fun playHistorySyncSettingsOpenAccountsPage() {
+        listOf("netease_play_history_sync_enabled", "bili_play_history_sync_enabled").forEach { key ->
+            val setting = AutoSettingsMetadata.settings.first { it.keyName == key }
+
+            assertEquals(SettingsPage.Accounts, setting.settingsPage())
+            assertEquals("setting:$key", setting.searchTargetId())
+        }
     }
 
     @Test
@@ -331,6 +353,13 @@ class SettingsPageTest {
             settingsSearchScrollAnchor(
                 page = SettingsPage.Personalization,
                 targetId = "setting:home_card_radar"
+            ).itemIndex
+        )
+        assertEquals(
+            3,
+            settingsSearchScrollAnchor(
+                page = SettingsPage.Personalization,
+                targetId = "setting:library_tab_order"
             ).itemIndex
         )
         assertEquals(
@@ -577,6 +606,38 @@ class SettingsPageTest {
     }
 
     @Test
+    fun loudnessTuningRowsAreSearchableAndAnchoredToTheAudioOutputCard() {
+        val entries = buildSettingsSearchEntries(settingsStringResources())
+
+        assertTrue(
+            searchSettingsEntries(entries, "最大提升").any {
+                it.targetId == "setting:playback_loudness_max_boost_db"
+            }
+        )
+        assertEquals(
+            listOf(PLAYBACK_LOUDNESS_SOURCE_OFFSETS_TARGET_ID),
+            searchSettingsEntries(entries, "分源基准偏移").map { it.targetId }
+        )
+        assertTrue(
+            "per-source sliders live in one dialog and must not show up as separate results",
+            entries.none { it.targetId.startsWith("setting:playback_loudness_offset_") }
+        )
+        listOf(
+            "setting:playback_loudness_max_boost_db",
+            PLAYBACK_LOUDNESS_SOURCE_OFFSETS_TARGET_ID
+        ).forEach { targetId ->
+            assertEquals(
+                targetId,
+                settingsSearchScrollAnchor(
+                    page = SettingsPage.Playback,
+                    targetId = "setting:playback_volume_normalization_enabled"
+                ).itemIndex,
+                settingsSearchScrollAnchor(page = SettingsPage.Playback, targetId = targetId).itemIndex
+            )
+        }
+    }
+
+    @Test
     fun dynamicIslandLyricsSettingIsSearchable() {
         val entries = buildSettingsSearchEntries(settingsStringResources())
 
@@ -588,15 +649,30 @@ class SettingsPageTest {
     }
 
     @Test
+    fun internationalAndDomesticSearchExposeOnlyTheirOwnHomeEditor() {
+        val resources = settingsStringResources()
+        val domestic = buildSettingsSearchEntries(resources, internationalEnabled = false)
+        val international = buildSettingsSearchEntries(resources, internationalEnabled = true)
+
+        assertTrue(domestic.any { it.id == "setting:home_card_bilibili" })
+        assertTrue(domestic.any { it.id == "setting:home_trending_order" })
+        assertTrue(domestic.none { it.id.startsWith("manual:international_home_") })
+        assertTrue(international.none { it.id.startsWith("setting:home_") })
+        val order = international.single { it.id == "manual:international_home_order" }
+        assertEquals("manual:international_home_spotlight", order.targetId)
+        assertEquals(2, settingsSearchScrollAnchor(order.page, order.targetId).itemIndex)
+    }
+
+    @Test
     fun internationalHomeCardTitlesAreSearchable() {
-        val entries = buildSettingsSearchEntries(settingsStringResources())
+        val entries = buildSettingsSearchEntries(settingsStringResources(), internationalEnabled = true)
         val expectedTargets = listOf(
-            "guess you like" to "setting:home_card_trending",
-            "猜你喜欢" to "setting:home_card_trending",
-            "daily discover" to "setting:home_card_radar",
-            "每日发现" to "setting:home_card_radar",
-            "more recommendations" to "setting:home_card_recommended",
-            "更多推荐" to "setting:home_card_recommended"
+            "spotlight" to "manual:international_home_spotlight",
+            "今日精选" to "manual:international_home_spotlight",
+            "continue" to "manual:international_home_continue",
+            "继续播放" to "manual:international_home_continue",
+            "recommendations" to "manual:international_home_feed",
+            "为你推荐" to "manual:international_home_feed"
         )
 
         expectedTargets.forEach { (query, targetId) ->
@@ -822,7 +898,11 @@ class SettingsPageTest {
             CoreCommonR.string.settings_export_config_desc to "导出设置、登录信息和同步配置",
             CoreCommonR.string.settings_import_config_desc to "从配置文件恢复设置、登录信息和同步配置",
             CoreCommonR.string.settings_dynamic_island_lyrics_enabled to "灵动岛歌词",
-            CoreCommonR.string.settings_dynamic_island_lyrics_enabled_desc to "即使没有连接蓝牙设备，也会上传蓝牙歌词元数据"
+            CoreCommonR.string.settings_dynamic_island_lyrics_enabled_desc to "即使没有连接蓝牙设备，也会上传蓝牙歌词元数据",
+            CoreCommonR.string.settings_playback_loudness_max_boost to "最大提升",
+            CoreCommonR.string.settings_playback_loudness_source_offsets to "分源基准偏移",
+            CoreCommonR.string.settings_playback_loudness_offset_netease to "网易云音乐",
+            CoreCommonR.string.settings_playback_loudness_offset_bilibili to "哔哩哔哩"
         )
     }
 }

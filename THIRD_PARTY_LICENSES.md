@@ -10,6 +10,9 @@ NeriPlayer 按根目录的 [GPL-3.0 许可证](LICENSE) 发布。
 
 ### 来源与许可
 
+- [BeatSync](https://github.com/freeman-jiang/beatsync)
+  - freeman-jiang 的 NTP 算法已移植到 [Kotlin 校时器](modules/ltwlan/src/main/java/moe/ouom/neriplayer/lanltw/core/LanNtpEstimator.kt)。提交 `94c38ab16ec861835ce0b4bc3a7db82dabbb9b88` 的调度代码、传输辅助和测试见[原型源码](tools_pub/beatsync-prototype/js/upstream/)。项目也保留了用于对照测试的 [JavaScript 校时实现](tools_pub/beatsync-prototype/js/reference/)和 [Web Audio 资源](modules/ltwlan/src/main/assets/lan-audio/)。
+  - 许可：MIT，保留[原始许可声明](tools_pub/beatsync-prototype/js/upstream/LICENSE)
 - [Capsulyric](https://github.com/FrancoGiudans/Capsulyric)
   - 引用：直接移植 `ShizukuHook`、`FirewallCompat`、`ShizukuXmsfNetworkHelper`，以及超级岛歌词桥使用的激进隔离状态处理
   - 许可：GPL-3.0-or-later，以改编源码头部声明为准
@@ -19,6 +22,9 @@ NeriPlayer 按根目录的 [GPL-3.0 许可证](LICENSE) 发布。
 - libusb
   - 引用：[`modules/native/src/main/cpp/third_party/libusb/`](modules/native/src/main/cpp/third_party/libusb/) 中的源码和头文件，用于 USB 独占输出
   - 许可：LGPL-2.1-or-later，以导入源码头部声明为准
+- [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（经 `np-submodule/miuix` 示例中的移植版本改写）
+  - 引用：简洁风格增强底栏透镜使用的圆角矩形折射与色散着色器，位于 [`CleanTabLensShader.kt`](app/src/main/java/moe/ouom/neriplayer/ui/component/navigation/CleanTabLensShader.kt)
+  - 许可：Apache-2.0
 
 ### 超级岛改编与 Native 授权
 
@@ -35,6 +41,9 @@ This document records selected source imports and adaptations. It is not an exha
 
 ### Sources and licenses
 
+- [BeatSync](https://github.com/freeman-jiang/beatsync)
+  - The [Kotlin clock estimator](modules/ltwlan/src/main/java/moe/ouom/neriplayer/lanltw/core/LanNtpEstimator.kt) adapts freeman-jiang’s NTP algorithm. The [prototype sources](tools_pub/beatsync-prototype/js/upstream/) include scheduling code, transport helpers, and tests from commit `94c38ab16ec861835ce0b4bc3a7db82dabbb9b88`. The project retains the [JavaScript clock reference](tools_pub/beatsync-prototype/js/reference/) for comparison tests and the [Web Audio assets](modules/ltwlan/src/main/assets/lan-audio/).
+  - License: MIT, with the [original notice](tools_pub/beatsync-prototype/js/upstream/LICENSE) retained
 - [Capsulyric](https://github.com/FrancoGiudans/Capsulyric)
   - Contribution: directly ported `ShizukuHook`, `FirewallCompat`, `ShizukuXmsfNetworkHelper`, and the aggressive-isolation state handling used by the Super Island lyric bridge
   - License: GPL-3.0-or-later, as declared in the adapted source headers
@@ -44,6 +53,9 @@ This document records selected source imports and adaptations. It is not an exha
 - libusb
   - Contribution: sources and headers in [`modules/native/src/main/cpp/third_party/libusb/`](modules/native/src/main/cpp/third_party/libusb/), used by USB exclusive output
   - License: LGPL-2.1-or-later, as declared in the imported source headers
+- [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) (adapted from the port in the `np-submodule/miuix` example)
+  - Contribution: the rounded-rect refraction and dispersion shader used by the enhanced clean-style tab bar lens, in [`CleanTabLensShader.kt`](app/src/main/java/moe/ouom/neriplayer/ui/component/navigation/CleanTabLensShader.kt)
+  - License: Apache-2.0
 
 ### Super Island adaptations and native licensing
 

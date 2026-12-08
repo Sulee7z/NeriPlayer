@@ -159,7 +159,7 @@ internal class SettingsAccountAuthActions(controller: SettingsAccountAuthControl
             SettingsAccountPlatform.Netease -> openNeteaseSheet()
             SettingsAccountPlatform.Bilibili -> openBiliSheet()
             SettingsAccountPlatform.YouTube -> openYouTubeSheet()
-            SettingsAccountPlatform.QqMusic -> Unit
+            SettingsAccountPlatform.QqMusic, SettingsAccountPlatform.Kugou, SettingsAccountPlatform.Kuwo -> Unit
         }
     }
 
@@ -168,7 +168,7 @@ internal class SettingsAccountAuthActions(controller: SettingsAccountAuthControl
             SettingsAccountPlatform.Netease -> openNeteaseSavedCookieDialog()
             SettingsAccountPlatform.Bilibili -> openBiliSavedCookieDialog()
             SettingsAccountPlatform.YouTube -> openYouTubeSavedCookieDialog()
-            SettingsAccountPlatform.QqMusic -> Unit
+            SettingsAccountPlatform.QqMusic, SettingsAccountPlatform.Kugou, SettingsAccountPlatform.Kuwo -> Unit
         }
     }
 

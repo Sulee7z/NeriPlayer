@@ -5,10 +5,13 @@ import moe.ouom.neriplayer.platform.youtube.api.auth.hasLoginCookies
 import android.annotation.SuppressLint
 import android.content.Context
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.VisibleForTesting
 import androidx.webkit.ScriptHandler
 import java.io.IOException
 import java.net.URI
@@ -40,6 +43,7 @@ import moe.ouom.neriplayer.platform.youtube.api.auth.YouTubeCookieSupport
 import moe.ouom.neriplayer.platform.youtube.api.auth.evaluateYouTubeAuthHealth
 import moe.ouom.neriplayer.platform.youtube.api.transport.isTrustedYouTubeLoginHost
 import moe.ouom.neriplayer.platform.youtube.api.web.installYouTubeBackgroundWebViewGuard
+import moe.ouom.neriplayer.platform.youtube.api.web.interceptYouTubeSessionRotation
 import moe.ouom.neriplayer.platform.youtube.api.web.removeYouTubeBackgroundWebViewGuard
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.network.weblogin.ForegroundWebLoginGuard
@@ -47,6 +51,7 @@ import moe.ouom.neriplayer.platform.youtube.auth.web.applyYouTubeWebCookies
 import moe.ouom.neriplayer.platform.youtube.auth.web.collectYouTubeWebCookies
 import moe.ouom.neriplayer.platform.youtube.config.YouTubeFeatureGate
 import moe.ouom.neriplayer.data.model.youtube.auth.YouTubeCookieRotationOutcome
+import moe.ouom.neriplayer.data.model.youtube.auth.YouTubeCookieRotationState
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -161,13 +166,14 @@ private fun createCookieRotationStateStore(
             "Cookie rotation state storage unavailable; using in-memory state.",
             error
         )
-    }.getOrElse { NoOpYouTubeCookieRotationStateStore }
+    }.getOrElse { InMemoryYouTubeCookieRotationStateStore() }
 }
 
 class YouTubeAuthAutoRefreshManager(
     context: Context,
     httpClientProvider: () -> okhttp3.OkHttpClient,
-    private val authStore: YouTubeAuthStore
+    private val authStore: YouTubeAuthStore,
+    private val awaitWebViewRoute: suspend (Context) -> Boolean
 ) : YouTubeAuthRefresher {
     companion object {
         private const val TAG = "YouTubeAuthRefresh"
@@ -187,6 +193,7 @@ class YouTubeAuthAutoRefreshManager(
         private const val FORCE_REFRESH_BACKOFF_MS = 90_000L
         private const val MAX_CONSECUTIVE_FAILURES = 2
         private const val CIRCUIT_BREAK_MS = 30L * 60L * 1000L
+        private const val REASON_AUTH_VALID = "auth_valid"
     }
 
     private data class CapturedRequestHeaders(
@@ -218,9 +225,10 @@ class YouTubeAuthAutoRefreshManager(
     private val accessMutex = Mutex()
     private val refreshJobLock = Any()
     private val refreshJobs = mutableSetOf<Deferred<YouTubeAuthAutoRefreshResult>>()
+    private val rotationState = createCookieRotationStateStore(applicationContext)
     private val cookieRotator = YouTubeCookieRotator(
         httpClientProvider = httpClientProvider,
-        stateStore = createCookieRotationStateStore(applicationContext)
+        stateStore = rotationState
     )
 
     @Volatile
@@ -237,6 +245,24 @@ class YouTubeAuthAutoRefreshManager(
 
     @Volatile
     private var webViewUserAgent: String = ""
+
+    @get:VisibleForTesting
+    @set:VisibleForTesting
+    internal var webViewForTest: WebView?
+        get() = webView
+        set(value) { webView = value }
+
+    @get:VisibleForTesting
+    @set:VisibleForTesting
+    internal var pendingPageLoadForTest: CompletableDeferred<Boolean>?
+        get() = pendingPageLoad
+        set(value) { pendingPageLoad = value }
+
+    @get:VisibleForTesting
+    @set:VisibleForTesting
+    internal var webViewUserAgentForTest: String
+        get() = webViewUserAgent
+        set(value) { webViewUserAgent = value }
 
     @Volatile
     private var lastAttemptAtMs: Long = 0L
@@ -256,6 +282,17 @@ class YouTubeAuthAutoRefreshManager(
             }
         }
         pending.joinAll()
+    }
+
+    suspend fun resetForAccountChange() {
+        cancelAndAwaitRefresh()
+        youtubeAuthRotationMutex.withLock {
+            lastAttemptAtMs = 0L
+            consecutiveFailures = 0
+            circuitOpenUntilMs = 0L
+            runCatching { rotationState.write(YouTubeCookieRotationState()) }
+                .onFailure { NPLogger.w(TAG, "Failed to reset rotation status after an account change", it) }
+        }
     }
 
     override suspend fun refreshIfNeeded(
@@ -321,31 +358,15 @@ class YouTubeAuthAutoRefreshManager(
                 now = now,
                 force = force
             )
-            if (!gateDecision.allowed) {
+            // 会话正常时也要按服务端给的周期轮换, 只等后台 6 小时一次的 Worker 会让 *PSIDTS 放旧;
+            // 这种情况只做轻量轮换, 不起 WebView
+            val rotateOnly = !gateDecision.allowed && gateDecision.reason == REASON_AUTH_VALID
+            if (!gateDecision.allowed && !rotateOnly) {
                 return@refresh YouTubeAuthAutoRefreshResult(reason = gateDecision.reason)
             }
 
             // *PSIDTS 十分钟就换一次, 先走一次轻量轮换, 成了就完全不必起 WebView
-            val rotationOutcome = youtubeAuthRotationMutex.withLock {
-                val outcome = cookieRotator.rotateDetailed(
-                    cookies = initialAuth.cookies,
-                    userAgent = initialAuth.userAgent.ifBlank { webViewUserAgent },
-                    force = force
-                )
-                if (outcome is YouTubeCookieRotationOutcome.Rotated) {
-                    snapshot = authStore.updateAuthIfCurrent(snapshot) { current ->
-                        mergeYouTubeAuthBundle(
-                            base = current,
-                            observedCookies = outcome.cookies,
-                            savedAt = System.currentTimeMillis()
-                        )
-                    } ?: return@refresh staleAuthResult()
-                    if (!authStore.runIfCurrent(snapshot) { syncRotatedCookiesToWebView(outcome.cookies) }) {
-                        return@refresh staleAuthResult()
-                    }
-                }
-                outcome
-            }
+            val rotationOutcome = rotateSavedCookies(snapshot, force) ?: return@refresh staleAuthResult()
             if (rotationOutcome is YouTubeCookieRotationOutcome.Rotated) {
                 val rotatedCookies = rotationOutcome.cookies
                 NPLogger.i(
@@ -358,6 +379,9 @@ class YouTubeAuthAutoRefreshManager(
                     authChanged = true,
                     reason = "rotated"
                 )
+            }
+            if (rotateOnly) {
+                return@refresh YouTubeAuthAutoRefreshResult(reason = gateDecision.reason)
             }
 
             lastAttemptAtMs = now
@@ -514,6 +538,28 @@ class YouTubeAuthAutoRefreshManager(
         }
     }
 
+    /** 轮换成功时连同 WebView 一起写回; 存档在这期间被别处换掉时返回 null */
+    private suspend fun rotateSavedCookies(
+        snapshot: YouTubeAuthSnapshot,
+        force: Boolean
+    ): YouTubeCookieRotationOutcome? = youtubeAuthRotationMutex.withLock {
+        if (!authStore.isCurrent(snapshot)) return@withLock null
+        val outcome = cookieRotator.rotateDetailed(
+            cookies = snapshot.auth.cookies,
+            userAgent = snapshot.auth.userAgent.ifBlank { webViewUserAgent },
+            force = force
+        )
+        if (outcome !is YouTubeCookieRotationOutcome.Rotated) return@withLock outcome
+        val rotatedSnapshot = authStore.updateAuthIfCurrent(snapshot) { current ->
+            mergeYouTubeAuthBundle(
+                base = current,
+                observedCookies = outcome.cookies,
+                savedAt = System.currentTimeMillis()
+            )
+        } ?: return@withLock null
+        outcome.takeIf { authStore.runIfCurrent(rotatedSnapshot) { syncRotatedCookiesToWebView(outcome.cookies) } }
+    }
+
     private fun staleAuthResult() =
         YouTubeAuthAutoRefreshResult(attempted = true, reason = "auth_changed")
 
@@ -521,6 +567,14 @@ class YouTubeAuthAutoRefreshManager(
         val allowed: Boolean,
         val reason: String
     )
+
+    @VisibleForTesting
+    internal fun shouldAttemptRefreshForTest(
+        auth: YouTubeAuthBundle,
+        health: YouTubeAuthHealth,
+        now: Long,
+        force: Boolean
+    ): Pair<Boolean, String> = shouldAttemptRefresh(auth, health, now, force).let { it.allowed to it.reason }
 
     private fun shouldAttemptRefresh(
         auth: YouTubeAuthBundle,
@@ -534,7 +588,7 @@ class YouTubeAuthAutoRefreshManager(
         val hasActiveValidSession = health.state == YouTubeAuthState.Valid &&
             health.activeCookieKeys.isNotEmpty()
         if (!force && hasActiveValidSession) {
-            return RefreshGateDecision(allowed = false, reason = "auth_valid")
+            return RefreshGateDecision(allowed = false, reason = REASON_AUTH_VALID)
         }
         if (health.state == YouTubeAuthState.Missing) {
             return RefreshGateDecision(allowed = false, reason = "auth_missing")
@@ -579,6 +633,10 @@ class YouTubeAuthAutoRefreshManager(
     }
 
     private suspend fun releaseWebView() = withContext(NonCancellable + Dispatchers.Main) {
+        releaseWebViewOnMain(rendererGone = false)
+    }
+
+    private fun releaseWebViewOnMain(rendererGone: Boolean) {
         pendingPageLoad?.complete(false)
         pendingPageLoad = null
         val activeWebView = webView
@@ -589,9 +647,12 @@ class YouTubeAuthAutoRefreshManager(
         webViewUserAgent = ""
         runCatching { removeYouTubeBackgroundWebViewGuard(guard) }
             .onFailure { NPLogger.w(TAG, "Failed to remove refresh WebView guard", it) }
-        if (activeWebView == null) return@withContext
-        runCatching { activeWebView.stopLoading() }
-            .onFailure { NPLogger.w(TAG, "Failed to stop refresh WebView", it) }
+        if (activeWebView == null) return
+        // 渲染进程已退出的实例不能再操作页面，只能直接销毁
+        if (!rendererGone) {
+            runCatching { activeWebView.stopLoading() }
+                .onFailure { NPLogger.w(TAG, "Failed to stop refresh WebView", it) }
+        }
         runCatching {
             activeWebView.webChromeClient = null
             activeWebView.webViewClient = WebViewClient()
@@ -599,6 +660,14 @@ class YouTubeAuthAutoRefreshManager(
         runCatching { activeWebView.destroy() }
             .onFailure { NPLogger.w(TAG, "Failed to destroy refresh WebView", it) }
     }
+
+    @VisibleForTesting
+    internal suspend fun releaseWebViewForTest() {
+        releaseWebView()
+    }
+
+    @VisibleForTesting
+    internal suspend fun ensureWebViewForTest(): WebView? = ensureWebView()
 
     private suspend fun syncCookies(
         activeWebView: WebView,
@@ -634,11 +703,16 @@ class YouTubeAuthAutoRefreshManager(
             return false
         }
         val deferred = CompletableDeferred<Boolean>()
-        capturedHeaders = null
-        pendingPageLoad = deferred
         val started = withContext(Dispatchers.Main) {
+            // 渲染进程退出后实例已被销毁，后续页面都不再加载
+            if (webView !== activeWebView) return@withContext false
+            activeWebView.stopLoading()
+            if (!awaitWebViewRoute(applicationContext) || ForegroundWebLoginGuard.isActive) return@withContext false
+            // 等路由时主线程可能已处理渲染进程退出，登记等待前再确认一次
+            if (webView !== activeWebView) return@withContext false
             authStore.runIfCurrent(snapshot) {
-                activeWebView.stopLoading()
+                capturedHeaders = null
+                pendingPageLoad = deferred
                 activeWebView.loadUrl(url)
             }
         }
@@ -810,6 +884,7 @@ class YouTubeAuthAutoRefreshManager(
         activeWebView: WebView,
         script: String
     ): String? = withContext(Dispatchers.Main) {
+        if (webView !== activeWebView) return@withContext null
         val result = CompletableDeferred<String?>()
         activeWebView.evaluateJavascript(script) { raw ->
             result.complete(decodeEvaluateJavascriptValue(raw))
@@ -836,8 +911,11 @@ class YouTubeAuthAutoRefreshManager(
         override fun shouldInterceptRequest(
             view: WebView?,
             request: WebResourceRequest?
-        ) = super.shouldInterceptRequest(view, request).also {
-            if (view === webView) captureAuthHeaders(request)
+        ): WebResourceResponse? {
+            interceptYouTubeSessionRotation(request)?.let { return it }
+            return super.shouldInterceptRequest(view, request).also {
+                if (view === webView) captureAuthHeaders(request)
+            }
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
@@ -847,6 +925,15 @@ class YouTubeAuthAutoRefreshManager(
                 pendingPageLoad = null
             }
             super.onPageFinished(view, url)
+        }
+
+        // 应用内的 WebView 共用渲染进程，这里返回 false 时渲染进程被回收或崩溃会连带结束整个应用
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            NPLogger.w(TAG, "refresh WebView renderer gone didCrash=${detail.didCrash()}")
+            if (view === webView) {
+                releaseWebViewOnMain(rendererGone = true)
+            }
+            return true
         }
     }
 }

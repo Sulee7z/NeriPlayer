@@ -10,6 +10,12 @@ import moe.ouom.neriplayer.data.settings.generated.AutoSettingsSections
 import moe.ouom.neriplayer.ksp.annotations.SettingUiType
 import moe.ouom.neriplayer.common.search.SearchTextMatcher
 import moe.ouom.neriplayer.ui.settings.unavailableSettingKeys
+import moe.ouom.neriplayer.data.model.settings.home.InternationalHomeFeedKindIds
+import moe.ouom.neriplayer.data.model.settings.home.InternationalHomeSectionIds
+import moe.ouom.neriplayer.ui.screen.tab.settings.home.internationalHomeSectionTitles
+import moe.ouom.neriplayer.ui.screen.tab.settings.home.internationalHomeFeedKindSearchId
+import moe.ouom.neriplayer.ui.screen.tab.settings.home.internationalHomeFeedKindTargets
+import moe.ouom.neriplayer.ui.screen.tab.settings.home.internationalHomeFeedKindTitles
 import moe.ouom.neriplayer.R as AppR
 
 internal data class SettingsSearchEntry(
@@ -31,7 +37,7 @@ internal fun buildSettingsSearchEntries(
     resources: Resources,
     internationalEnabled: Boolean = false
 ): List<SettingsSearchEntry> {
-    val pageEntries = SettingsPage.entries.map { page ->
+    val pageEntries = SettingsPage.entries.filter { it == it.destination }.map { page ->
         val title = resources.safeString(page.titleRes)
         val description = resources.safeString(page.descriptionRes)
         SettingsSearchEntry(
@@ -50,7 +56,7 @@ internal fun buildSettingsSearchEntries(
             it.ui != SettingUiType.None &&
                 it.titleRes != 0 &&
                 it.keyName !in unavailableSettingKeys &&
-                (!internationalEnabled || it.keyName != "home_card_bilibili")
+                !(internationalEnabled && it.section == AutoSettingsSections.personalization && it.keyName.startsWith("home_"))
         }
         .mapNotNull { setting ->
             val page = setting.settingsPage() ?: return@mapNotNull null
@@ -70,7 +76,7 @@ internal fun buildSettingsSearchEntries(
             )
         }
 
-    return pageEntries + settingEntries + manualSettingsSearchEntries(resources)
+    return pageEntries + settingEntries + manualSettingsSearchEntries(resources, internationalEnabled)
 }
 
 internal fun searchSettingsEntries(
@@ -98,6 +104,8 @@ internal fun searchSettingsEntries(
 }
 
 internal fun AutoSettingInfo.settingsPage(): SettingsPage? {
+    if (keyName == "lan_listen_nudge_ms") return SettingsPage.ListenTogether
+    if (keyName in PlayHistorySyncSettingKeys) return SettingsPage.Accounts
     if (keyName in LyricAppearanceSettingKeys) {
         return SettingsPage.Lyrics
     }
@@ -139,29 +147,13 @@ internal fun settingsPageForSection(section: String): SettingsPage? {
         AutoSettingsSections.storage -> SettingsPage.Storage
         AutoSettingsSections.backup -> SettingsPage.Backup
         AutoSettingsSections.playback -> SettingsPage.Playback
+        AutoSettingsSections.appUpdate -> SettingsPage.AppUpdate
         else -> null
     }
 }
 
-private fun AutoSettingInfo.searchAliases(): List<String> {
-    val keyTokens = keyName.split('_')
-    val propertyTokens = propertyName.split(Regex("(?=[A-Z])"))
-    return keyTokens + propertyTokens + SettingSearchAliases[keyName].orEmpty()
-}
-
-internal fun AutoSettingInfo.searchTokens(
-    title: String,
-    description: String
-): List<String> {
-    return listOf(
-        title,
-        description,
-        keyName,
-        propertyName
-    ) + searchAliases()
-}
-
 internal fun AutoSettingInfo.searchTargetId(): String {
+    if (keyName == "lan_listen_nudge_ms") return "manual:lan_listen_together"
     val targetKey = when (keyName) {
         "playback_fade_in_duration_ms",
         "playback_fade_out_duration_ms" -> "playback_fade_in"
@@ -178,6 +170,11 @@ internal fun AutoSettingInfo.searchTargetId(): String {
         "download_youtube_audio_quality",
         "download_bili_audio_quality" -> "download_follow_playback_audio_quality"
         "lyric_font_scale" -> "nowplaying_cover_lyric_font_scale"
+        // 顺序与隐藏集合没有独立的可高亮控件，落到所属的大模块上
+        "home_major_order" -> "home_card_continue"
+        "home_trending_order", "home_trending_hidden" -> "home_card_trending"
+        "home_radar_order", "home_radar_hidden" -> "home_card_radar"
+        "home_recommended_order", "home_recommended_hidden" -> "home_card_recommended"
         else -> keyName
     }
     return "setting:$targetKey"
@@ -211,10 +208,17 @@ internal fun settingsSearchScrollAnchor(
     if (targetId.startsWith("page:")) {
         return SettingsSearchScrollAnchor(itemIndex = 0)
     }
-    if (page == SettingsPage.CustomSource) return SettingsSearchScrollAnchor(itemIndex = 0)
 
     return when (page) {
         SettingsPage.Accounts -> SettingsSearchScrollAnchor(itemIndex = 0)
+        // 第 1 项是状态卡片，开关和通道都在其后的设置卡片里
+        SettingsPage.AppUpdate -> SettingsSearchScrollAnchor(itemIndex = 2)
+        // 关于页没有通用页头：0 品牌区、1 更新入口、2 标题、3 构建信息
+        SettingsPage.About -> SettingsSearchScrollAnchor(itemIndex = 3)
+        SettingsPage.Language -> when (targetId) {
+            "manual:youtube_content_hide_explicit", "manual:youtube_content_hide_videos" -> SettingsSearchScrollAnchor(itemIndex = 2)
+            else -> SettingsSearchScrollAnchor(itemIndex = 1)
+        }
         SettingsPage.Theme -> when (targetId) {
             "setting:ui_style" -> SettingsSearchScrollAnchor(itemIndex = 1)
             "manual:theme_mode" -> SettingsSearchScrollAnchor(itemIndex = 2)
@@ -245,7 +249,10 @@ internal fun settingsSearchScrollAnchor(
             itemIndex = 1 + backupCardIndex(targetId)
         )
         SettingsPage.Personalization -> SettingsSearchScrollAnchor(
-            itemIndex = 1 + personalizationCardIndex(targetId).coerceIn(0, 1)
+            itemIndex = 1 + when (targetId) {
+                PersonalizationLibraryTabOrderTarget -> 2
+                else -> personalizationCardIndex(targetId).coerceIn(0, 1)
+            }
         )
         else -> SettingsSearchScrollAnchor(itemIndex = 1)
     }
@@ -270,6 +277,8 @@ private fun playbackCardIndex(targetId: String): Int {
     return when (targetId) {
         "setting:playback_high_resolution_output_enabled",
         "setting:playback_volume_normalization_enabled",
+        "setting:playback_loudness_max_boost_db",
+        "manual:playback_loudness_source_offsets",
         "setting:playback_volume_balance",
         "setting:usb_exclusive_playback",
         "setting:allow_mixed_playback",
@@ -324,6 +333,12 @@ private fun motionCardIndex(targetId: String): Int {
     }
 }
 
+// 开关渲染在账号页的平台卡片下，不在播放设置页
+private val PlayHistorySyncSettingKeys = setOf(
+    "netease_play_history_sync_enabled",
+    "bili_play_history_sync_enabled"
+)
+
 private val DynamicColorHiddenSearchTargets = setOf(
     "manual:theme_seed_color"
 )
@@ -338,6 +353,8 @@ private val BackgroundImageHiddenSearchTargets = setOf(
     "setting:background_image_blur",
     "setting:background_image_alpha"
 )
+
+private const val PersonalizationLibraryTabOrderTarget = "setting:library_tab_order"
 
 private fun personalizationCardIndex(targetId: String): Int {
     return when (targetId) {
@@ -361,7 +378,7 @@ private val PersonalizationHomeTargets = setOf(
     "setting:home_card_radar",
     "setting:home_card_recommended",
     "setting:home_card_bilibili"
-)
+) + internationalHomeSectionTitles.keys.map { "manual:international_home_$it" } + internationalHomeFeedKindTargets.values
 
 private val PersonalizationPlaybackInfoTargets = setOf(
     "setting:show_cover_source_badge",
@@ -416,11 +433,7 @@ private fun String.normalizedDedupeText(): String {
     return trim().lowercase()
 }
 
-private fun SettingsPage.searchAliases(): List<String> {
-    return PageSearchAliases[this].orEmpty()
-}
-
-internal fun manualSettingsSearchEntries(resources: Resources): List<SettingsSearchEntry> {
+internal fun manualSettingsSearchEntries(resources: Resources, internationalEnabled: Boolean = false): List<SettingsSearchEntry> {
     fun entry(
         page: SettingsPage,
         titleRes: Int,
@@ -447,6 +460,35 @@ internal fun manualSettingsSearchEntries(resources: Resources): List<SettingsSea
         )
     }
 
+    val discoveryEntries = if (internationalEnabled) {
+        val section = resources.safeString(AppR.string.youtube_content_page)
+        listOf(
+            entry(SettingsPage.Language, AppR.string.youtube_content_hide_explicit, CoreCommonR.string.settings_page_language,
+                "youtube_content_hide_explicit", listOf(section, "explicit", "露骨")),
+            entry(SettingsPage.Language, AppR.string.youtube_content_hide_videos, CoreCommonR.string.settings_page_language,
+                "youtube_content_hide_videos", listOf(section, "music videos", "MV", "音乐视频"))
+        )
+    } else emptyList()
+    val internationalHomeEntries = if (internationalEnabled) {
+        internationalHomeSectionTitles.map { (id, title) ->
+            val aliases = when (id) {
+                InternationalHomeSectionIds.SPOTLIGHT -> listOf("spotlight", "今日精选")
+                InternationalHomeSectionIds.CONTINUE -> listOf("continue", "recent", "继续播放", "最近")
+                else -> listOf("recommendations", "feed", "为你推荐", "推荐流")
+            }
+            entry(SettingsPage.Personalization, title, CoreCommonR.string.settings_personalization_home_section,
+                "international_home_$id", aliases)
+        } + entry(
+            SettingsPage.Personalization, CoreCommonR.string.settings_home_major_order,
+            CoreCommonR.string.settings_home_major_order_desc, "international_home_order",
+            listOf("home order", "reorder", "sort", "首页顺序", "排序", "拖拽"),
+            targetId = "manual:international_home_${InternationalHomeSectionIds.SPOTLIGHT}"
+        ) + internationalHomeFeedKindTitles.map { (kind, title) ->
+            val aliases = listOf("YouTube Music", kind, "recommendations", "首页推荐")
+            entry(SettingsPage.Personalization, title, CoreCommonR.string.international_home_feed,
+                internationalHomeFeedKindSearchId(kind), if (kind == InternationalHomeFeedKindIds.ARTIST) aliases + "艺人" else aliases)
+        }
+    } else emptyList()
     return listOf(
         entry(
             page = SettingsPage.Language,
@@ -471,6 +513,10 @@ internal fun manualSettingsSearchEntries(resources: Resources): List<SettingsSea
             ),
             order = 4
         ),
+        entry(SettingsPage.Language, AppR.string.youtube_content_language, CoreCommonR.string.settings_page_language,
+            "youtube_content_language", listOf("content language", "语言", "hl")),
+        entry(SettingsPage.Language, AppR.string.youtube_content_country, CoreCommonR.string.settings_page_language,
+            "youtube_content_country", listOf("region", "国家", "地区", "gl")),
         entry(
             page = SettingsPage.Language,
             titleRes = CoreCommonR.string.settings_internationalization,
@@ -756,6 +802,14 @@ internal fun manualSettingsSearchEntries(resources: Resources): List<SettingsSea
         ),
         entry(
             page = SettingsPage.ListenTogether,
+            titleRes = CoreCommonR.string.lan_title,
+            descriptionRes = CoreCommonR.string.lan_description,
+            id = "lan_listen_together",
+            aliases = listOf("LAN", "Wi-Fi", "局域网", "nudge", "偏移"),
+            targetId = "manual:lan_listen_together"
+        ),
+        entry(
+            page = SettingsPage.ListenTogether,
             titleRes = CoreCommonR.string.listen_together_join_room,
             descriptionRes = CoreCommonR.string.settings_listen_together_join_room_desc,
             id = "listen_together_join_room",
@@ -786,6 +840,13 @@ internal fun manualSettingsSearchEntries(resources: Resources): List<SettingsSea
             aliases = listOf("nickname", "name", "uuid", "shenfen", "nicheng", "yiqiting")
         ),
         entry(
+            page = SettingsPage.Playback,
+            titleRes = CoreCommonR.string.settings_playback_loudness_source_offsets,
+            descriptionRes = CoreCommonR.string.settings_playback_loudness_source_offsets_desc,
+            id = "playback_loudness_source_offsets",
+            aliases = listOf("loudness", "offset", "bilibili", "netease", "youtube", "fenyuan", "响度")
+        ),
+        entry(
             page = SettingsPage.Storage,
             titleRes = CoreCommonR.string.settings_clear_cache,
             descriptionRes = CoreCommonR.string.settings_clear_cache_desc,
@@ -800,7 +861,7 @@ internal fun manualSettingsSearchEntries(resources: Resources): List<SettingsSea
             id = "about_debug",
             aliases = listOf("about", "version", "debug", "banben", "tiaoshi")
         )
-    ) + audioEffectsSearchEntries(::entry)
+    ) + audioEffectsSearchEntries(::entry) + internationalHomeEntries + discoveryEntries
 }
 
 private typealias ManualSearchEntryFactory =
@@ -855,239 +916,3 @@ private fun Resources.safeString(resId: Int): String {
     if (resId == 0) return ""
     return runCatching { getString(resId) }.getOrDefault("")
 }
-
-private val PageSearchAliases = mapOf(
-    SettingsPage.General to listOf("general", "basic", "tongyong", "jichu"),
-    SettingsPage.AudioEffects to listOf(
-        "audio effects", "sound effects", "dsp", "eq", "equalizer", "preset", "speed", "pitch",
-        "yinxiao", "junhengqi", "beisu", "yindiao", "音效", "均衡器", "倍速", "变速", "音调"
-    ),
-    SettingsPage.Theme to listOf("theme", "dark", "light", "color", "palette", "zhuti", "yanse"),
-    SettingsPage.Accounts to listOf(
-        "account",
-        "login",
-        "cookie",
-        "netease",
-        "bili",
-        "youtube",
-        "zhanghao",
-        "denglu",
-        "pingtai",
-        "sanfang",
-        "third party",
-        "platform"
-    ),
-    SettingsPage.Personalization to listOf("home", "start", "startup", "keyboard", "shouye", "qidong"),
-    SettingsPage.NowPlaying to listOf("now playing", "player", "cover", "badge", "controls", "immersive", "bofangye", "fengmian"),
-    SettingsPage.Background to listOf("background", "wallpaper", "image", "beijing", "bizhi"),
-    SettingsPage.Language to listOf("language", "locale", "international", "yuyan", "guojihua"),
-    SettingsPage.ExternalLyrics to listOf(
-        "floating", "desktop lyrics", "status bar", "island", "bluetooth", "lyricon", "amll",
-        "live update", "xuanfu", "zhuangtailan", "lingdongdao", "chaojidao"
-    ),
-    SettingsPage.Motion to listOf("motion", "animation", "glass", "blur", "dynamic", "dongxiao", "mohu"),
-    SettingsPage.Lyrics to listOf(
-        "lyrics", "lrc", "geci", "translation", "font size",
-        "lyric source", "lyrics source", "lyric provider", "word timed", "word by word",
-        "kugou", "netease", "qq music", "lrclib", "ttml", "geciyuan", "zhuci"
-    ),
-    SettingsPage.Network to listOf("network", "proxy", "bypass", "daili", "wangluo"),
-    SettingsPage.Playback to listOf("playback", "audio", "queue", "volume", "fade", "crossfade", "bofang"),
-    SettingsPage.UsbExclusive to listOf("usb", "dac", "pcm", "uac", "exclusive", "bit perfect", "dizhan"),
-    SettingsPage.PlaybackSource to listOf("source", "fallback", "bili", "netease", "yinyuan", "huanyuan"),
-    SettingsPage.CustomSource to listOf("custom source", "LX", "LX Music", "洛雪", "音源", "自定义音源", "脚本", "导入", "zidingyi", "yinyuan"),
-    SettingsPage.AudioQuality to listOf("quality", "lossless", "hires", "dolby", "bitrate", "yinzhi"),
-    SettingsPage.Storage to listOf(
-        "storage",
-        "cache",
-        "clean",
-        "space",
-        "folder",
-        "filename",
-        "cunchu",
-        "huancun"
-    ),
-    SettingsPage.StorageCacheDetails to listOf(
-        "storage",
-        "cache",
-        "details",
-        "space",
-        "huancun",
-        "xiangqing"
-    ),
-    SettingsPage.TrafficManagement to listOf("traffic", "mobile", "roaming", "data", "liuliang"),
-    SettingsPage.Downloads to listOf("download", "downloads", "threads", "parallel", "concurrency", "xiazai"),
-    SettingsPage.Backup to listOf("backup", "sync", "github", "webdav", "import", "export", "beifen"),
-    SettingsPage.ListenTogether to listOf("listen together", "room", "worker", "server", "yiqiting"),
-    SettingsPage.About to listOf("about", "version", "debug", "guanyu")
-)
-
-private val SettingSearchAliases = mapOf(
-    "coloros_lockscreen_lyrics_enabled" to listOf("ColorOS", "OPlus", "OxygenOS", "root", "shizuku", "锁屏岛", "锁屏歌词"),
-    "dynamic_color" to listOf("material you", "monet", "auto color", "quse", "xitongquse"),
-    "haptic_feedback_enabled" to listOf("vibration", "touch", "zhendong", "chugan"),
-    "playback_service_idle_shutdown_minutes" to listOf("notification", "foreground", "idle", "tuichu"),
-    "always_record_logs_enabled" to listOf("log", "crash", "diagnostic", "rizhi"),
-    "youtube_enabled" to listOf("yt", "ytm", "hide youtube", "disable youtube"),
-    "audio_quality" to listOf("netease", "wy", "wyy", "lossless", "hires", "wusun"),
-    "youtube_audio_quality" to listOf("yt", "ytm", "very high", "bitrate"),
-    "bili_audio_quality" to listOf("哔哩哔哩", "bzhan", "dolby", "hires"),
-    "mobile_data_follow_default_audio_quality" to listOf("cellular", "4g", "5g", "liuliang"),
-    "mobile_data_netease_audio_quality" to listOf("cellular netease", "wy liuliang"),
-    "mobile_data_youtube_audio_quality" to listOf("cellular youtube", "yt liuliang"),
-    "mobile_data_bili_audio_quality" to listOf("cellular bili", "哔哩哔哩流量", "bzhan liuliang"),
-    "default_start_destination" to listOf("start page", "home", "tab", "qidongye"),
-    "auto_show_keyboard" to listOf("keyboard", "input", "shurufa", "jianpan"),
-    "home_card_continue" to listOf("continue", "recent", "jixu"),
-    "home_card_bilibili" to listOf("bilibili", "bili", "哔哩哔哩", "B站", "音乐榜", "热门视频"),
-    "home_card_trending" to listOf(
-        "trending",
-        "charts",
-        "hot",
-        "biao sheng",
-        "xin ge",
-        "new song",
-        "guess you like",
-        "猜你喜欢"
-    ),
-    "home_card_radar" to listOf(
-        "radar",
-        "discover",
-        "siren leidar",
-        "fm",
-        "leida gedan",
-        "private",
-        "daily discover",
-        "每日发现"
-    ),
-    "home_card_recommended" to listOf(
-        "recommend",
-        "tuijian",
-        "daily playlist",
-        "high quality",
-        "acg",
-        "more recommendations",
-        "更多推荐"
-    ),
-    "show_cover_source_badge" to listOf("badge", "source", "cover", "biaoshi"),
-    "always_use_new_tab_style" to listOf("tab", "bottom bar", "new ui"),
-    "ui_style" to listOf("style", "theme", "clean", "apple", "ios", "material", "fengge", "jianjie", "风格", "简洁"),
-    "liquid_glass_enabled" to listOf("liquid glass", "glass", "refraction", "yetai boli", "液态玻璃"),
-    "predictive_back_preview_enabled" to listOf("predictive back", "back gesture", "preview", "yuce fanhui", "预测性返回"),
-    "nowplaying_immersive_mode" to listOf("immersive", "fullscreen", "status bar", "chenjin", "沉浸"),
-    "nowplaying_song_title_marquee_enabled" to listOf(
-        "marquee",
-        "scrolling title",
-        "long song title",
-        "song name",
-        "chang geming"
-    ),
-    "nowplaying_keep_screen_on" to listOf("screen on", "wakelock", "changliang"),
-    "nowplaying_toolbar_dock_enabled" to listOf("toolbar", "dock", "controls"),
-    "nowplaying_cover_lyrics_enabled" to listOf("cover lyrics", "fengmian geci", "lrc"),
-    "nowplaying_progress_show_quality_switch" to listOf("quality switch", "progress", "jindutiao"),
-    "nowplaying_progress_show_audio_codec" to listOf("codec", "aac", "flac", "bianma"),
-    "nowplaying_progress_show_audio_spec" to listOf("sample rate", "bit depth", "guige"),
-    "lyric_font_scale" to listOf("font", "size", "geci daxiao", "ziti"),
-    "nowplaying_cover_lyric_font_scale" to listOf("cover lyric font", "font", "size", "fengmian geci"),
-    "nowplaying_cover_translation_font_scale" to listOf("cover translation font", "translation", "fanyi"),
-    "lyrics_page_lyric_font_scale" to listOf("lyrics page font", "full screen lyric", "geciye"),
-    "lyrics_page_translation_font_scale" to listOf("lyrics page translation", "translation", "fanyi"),
-    "ui_density_scale" to listOf("dpi", "scale", "zoom", "suofang"),
-    "background_image_uri" to listOf("wallpaper", "custom background", "beijingtu"),
-    "background_image_blur" to listOf("wallpaper blur", "mohu", "gaosi"),
-    "background_image_alpha" to listOf("opacity", "transparent", "touming"),
-    "show_lyric_translation" to listOf("translation", "fanyi", "yiyu"),
-    "lyric_translation_use_phonetic" to listOf("phonetic", "romaji", "kana", "zhuyin"),
-    "advanced_lyrics_enabled" to listOf("lyrics animation", "amll", "dongci"),
-    "coherent_feedback_enabled" to listOf("transition", "handoff", "drawer", "fankui"),
-    "advanced_blur_enabled" to listOf("glass", "haze", "blur", "gaoji mohu"),
-    "enhanced_advanced_blur_enabled" to listOf("glass", "background sampling", "jinjie mohu"),
-    "enhanced_advanced_blur_radius_dp" to listOf("radius", "mohuqiangdu"),
-    "advanced_blur_quality" to listOf("blur quality", "sampling", "mohu zhiliang"),
-    "nowplaying_audio_reactive_enabled" to listOf("audio reactive", "visualizer", "yinpin fanying"),
-    "nowplaying_dynamic_background_enabled" to listOf("dynamic background", "album color", "dongtai beijing"),
-    "nowplaying_cover_blur_background_enabled" to listOf("cover blur", "fengmian mohu"),
-    "nowplaying_cover_blur_amount" to listOf("cover blur radius", "mohu qiangdu"),
-    "nowplaying_cover_blur_darken" to listOf("darken", "dim", "bianan"),
-    "lyric_blur_enabled" to listOf("lyrics blur", "geci mohu", "gaosi"),
-    "lyric_blur_amount" to listOf("lyrics blur amount", "geci qiangdu"),
-    "lyricon_enabled" to listOf("lyricon", "external lyrics", "cimu"),
-    "amll_lyrics_enabled" to listOf("amll", "ttml", "word timed"),
-    "status_bar_lyrics_enabled" to listOf("status bar", "zhuangtailan", "lyric"),
-    "floating_lyrics_enabled" to listOf("floating", "desktop lyrics", "xuanfu"),
-    "external_bluetooth_lyrics_enabled" to listOf("bluetooth", "car", "lyric", "lanyageci", "bt"),
-    "dynamic_island_lyrics_enabled" to listOf(
-        "灵动岛",
-        "dynamic island",
-        "live activity",
-        "always send",
-        "bluetooth lyrics"
-    ),
-    "cloud_music_lyric_default_offset_ms" to listOf("netease lyrics offset", "wy geci pianyi"),
-    "qq_music_lyric_default_offset_ms" to listOf("qq lyrics offset", "qq geci pianyi"),
-    "kugou_lyric_default_offset_ms" to listOf("kugou lyrics offset", "kugou geci pianyi"),
-    "lrclib_lyric_default_offset_ms" to listOf("lrclib lyrics offset"),
-    "amll_ttml_lyric_default_offset_ms" to listOf("amll ttml lyrics offset"),
-    "bypass_proxy" to listOf("proxy", "vpn", "direct", "daili"),
-    "download_directory_uri" to listOf("folder", "path", "saf", "xiazai mulu"),
-    "download_file_name_template" to listOf("filename", "template", "mingming"),
-    "download_metadata_post_processing_enabled" to listOf("taglib", "metadata", "lyrics embed"),
-    "standardized_lyric_embedding_enabled" to listOf("lyrics embed", "lrc", "tag"),
-    "download_follow_playback_audio_quality" to listOf("download quality", "audio quality", "yin zhi"),
-    "download_netease_audio_quality" to listOf("netease download quality", "wangyi yin zhi"),
-    "download_youtube_audio_quality" to listOf("youtube download quality", "youtube yin zhi"),
-    "download_bili_audio_quality" to listOf("bili download quality", "bilibili yin zhi"),
-    "download_parallelism" to listOf("threads", "parallel", "concurrency", "bingfa"),
-    "mobile_data_high_risk_prompt_enabled" to listOf("traffic warning", "roaming", "liuliang tishi"),
-    "max_cache_size_bytes" to listOf("cache limit", "space", "huancun daxiao"),
-    "silent_github_sync_failure" to listOf(
-        "github",
-        "sync notification",
-        "sync failure",
-        "failure notification",
-        "zidongtongbu",
-        "tongbushibai",
-        "butishi",
-        "jingmo"
-    ),
-    "playback_fade_in" to listOf("fade", "fade in", "fade out", "danru", "danchu", "drdc"),
-    "playback_crossfade_next" to listOf("crossfade", "next fade", "qiege", "xiayishou", "drdc"),
-    "playback_sleep_timer_finish_current_on_expiry" to listOf("sleep timer", "timer", "dingshi"),
-    "playback_fade_in_duration_ms" to listOf("fade duration", "danru shichang"),
-    "playback_fade_out_duration_ms" to listOf("fade duration", "danchu shichang"),
-    "playback_crossfade_in_duration_ms" to listOf("crossfade duration", "xiayishou danru"),
-    "playback_crossfade_out_duration_ms" to listOf("crossfade duration", "dangqianqu danchu"),
-    "playback_volume_normalization_enabled" to listOf("normalization", "loudness", "yinliang yizhi"),
-    "playback_high_resolution_output_enabled" to listOf("32 bit", "float", "hires", "gao jiexi"),
-    "playback_volume_balance" to listOf("balance", "left right", "shengdao"),
-    "keep_last_playback_progress" to listOf("resume", "progress", "jindu"),
-    "remember_long_form_playback_progress" to listOf("podcast", "audiobook", "long form", "changyinpin"),
-    "netease_auto_source_switch" to listOf(
-        "auto source",
-        "bili fallback",
-        "网易云自动换源",
-        "自动还原",
-        "自动换源",
-        "还原",
-        "huanyuan"
-    ),
-    "netease_local_source_fallback" to listOf(
-        "local fallback",
-        "本地音源",
-        "本地还原",
-        "bendi yinyuan"
-    ),
-    "bili_sponsor_block_enabled" to listOf(
-        "哔哩哔哩",
-        "sponsorblock",
-        "skip intro",
-        "自动跳过",
-        "tiaoguo"
-    ),
-    "keep_playback_mode_state" to listOf("repeat", "shuffle", "mode", "suiji", "xunhuan"),
-    "stop_on_bluetooth_disconnect" to listOf("bluetooth", "headset", "car", "lanyadukai"),
-    "usb_exclusive_playback" to listOf("usb", "dac", "exclusive", "pcm", "bit perfect", "uac"),
-    "allow_mixed_playback" to listOf("mix", "focus", "background audio", "hunbo"),
-    "preempt_audio_focus" to listOf("audio focus", "qiangzhan", "ducking")
-)

@@ -90,7 +90,7 @@ internal fun SettingsQqAuthDialogs(
             val defaultBrowserLogin: () -> Unit = {
                 onInlineMsgChange(null)
                 AppContainer.pauseYouTubeBackgroundWebWorkForForegroundLogin()
-                qrLoginLauncher.launch(Intent(context, QqQrLoginActivity::class.java))
+                qrLoginLauncher.launch(moe.ouom.neriplayer.activity.auth.loginIntent(context, QqQrLoginActivity::class.java))
             }
             defaultBrowserLogin
         }

@@ -28,6 +28,8 @@ package moe.ouom.neriplayer.activity.auth
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.MenuItem
 import android.view.View
@@ -54,6 +56,9 @@ import moe.ouom.neriplayer.R as AppR
 import moe.ouom.neriplayer.network.weblogin.ForegroundWebLoginGuard
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.util.platform.lockPortraitIfPhone
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import moe.ouom.neriplayer.platform.auth.PlatformLoginCookies
 
 class KugouKuwoWebLoginActivity : ComponentActivity() {
 
@@ -80,17 +85,31 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
         }
     private val cookieDomains: List<String>
         get() = if (platform == PLATFORM_KUWO) {
-            listOf("www.kuwo.cn", "kuwo.cn", ".kuwo.cn")
+            listOf("kuwo.cn", "www.kuwo.cn")
         } else {
-            listOf("www.kugou.com", "kugou.com", ".kugou.com")
+            listOf("kugou.com", "login-user.kugou.com", "www.kugou.com")
         }
 
     private lateinit var webView: WebView
     private var foregroundWebLoginToken: AutoCloseable? = null
     private var hasReturned = false
+    private var loginWindows: MusicLoginWindows? = null
+    private val pollHandler = Handler(Looper.getMainLooper())
+    private val pollCookies = object : Runnable {
+        override fun run() {
+            if (hasReturned || isFinishing) return
+            if (hasLoginCookies(readCookieForDomains(cookieDomains))) readAndReturnCookies()
+            else pollHandler.postDelayed(this, 1_500L)
+        }
+    }
+
+    private fun hasLoginCookies(cookies: Map<String, String>) = if (platform == PLATFORM_KUWO) {
+        PlatformLoginCookies.hasKuwo(cookies)
+    } else PlatformLoginCookies.hasKugou(cookies)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installLoginRoute()
         lockPortraitIfPhone()
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -112,6 +131,7 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
             }
         )
         reloadLoginPage("create")
+        pollHandler.postDelayed(pollCookies, 1_500L)
     }
 
     override fun onPause() {
@@ -131,6 +151,8 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pollHandler.removeCallbacks(pollCookies)
+        loginWindows?.close()
         if (this::webView.isInitialized) {
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.destroy()
@@ -175,25 +197,15 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(true)
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             // 伪装桌面浏览器 UA: 避免被识别为移动端壳并引导跳转系统浏览器
             settings.userAgentString = DESKTOP_UA
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            webChromeClient = object : WebChromeClient() {
-                override fun onCreateWindow(
-                    view: WebView?,
-                    isDialog: Boolean,
-                    isUserGesture: Boolean,
-                    resultMsg: Message?
-                ): Boolean {
-                    NPLogger.d(LOG_TAG, "onCreateWindow intercepted, loading in current WebView")
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                    transport.webView = view ?: return false
-                    resultMsg.sendToTarget()
-                    return true
-                }
-            }
+            webChromeClient = MusicLoginWindows(this).also { loginWindows = it }
             webViewClient = InnerClient()
         }
         webView.resumeTimers()
@@ -233,11 +245,7 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
         try {
             CookieManager.getInstance().flush()
             val map = readCookieForDomains(cookieDomains)
-            val hasLoginCookie = if (platform == PLATFORM_KUWO) {
-                !map["kw_token"].isNullOrBlank() || !map["csrf"].isNullOrBlank()
-            } else {
-                !map["openid"].isNullOrBlank() || !map["userid"].isNullOrBlank()
-            }
+            val hasLoginCookie = hasLoginCookies(map)
             if (map.isEmpty() || !hasLoginCookie) {
                 showNeriViewSnackbar(
                     webView,
@@ -249,6 +257,7 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
             }
 
             hasReturned = true
+            pollHandler.removeCallbacks(pollCookies)
             val json = org.json.JSONObject().apply {
                 map.forEach { (key, value) -> put(key, value) }
             }.toString()
@@ -308,7 +317,7 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
         if (!webView.url.isNullOrBlank()) {
             webView.stopLoading()
         }
-        webView.loadUrl(loginUrl)
+        lifecycleScope.launch { webView.loadLoginUrl(loginUrl) }
     }
 
     private fun readCookieForDomains(domains: List<String>): Map<String, String> {
@@ -328,7 +337,7 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
                     }
                 }
         }
-        return result
+        return if (platform == PLATFORM_KUGOU) PlatformLoginCookies.kugou(result) else result
     }
 
     private fun showNeriViewSnackbar(view: View, text: String, duration: Int) {

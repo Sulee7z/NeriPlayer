@@ -3,7 +3,6 @@ package moe.ouom.neriplayer.ui.navigation
 import moe.ouom.neriplayer.ui.theme.NeriDesign
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.ui.layout.boundsInWindow
 import android.content.res.Resources
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -41,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -80,6 +81,7 @@ import moe.ouom.neriplayer.ui.feedback.NeriSnackbarHost
 import moe.ouom.neriplayer.ui.util.hasKnownEmptyLocalCover
 import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.ui.BottomBarLayoutInsets
+import moe.ouom.neriplayer.ui.shouldExtendContentBehindBottomBar
 import moe.ouom.neriplayer.ui.banner.MANAGED_LIBRARY_PROCESSING_DRAG_THRESHOLD
 import moe.ouom.neriplayer.ui.banner.MANAGED_LIBRARY_PROCESSING_REVEAL_EDGE
 import moe.ouom.neriplayer.ui.banner.MANAGED_LIBRARY_PROCESSING_Z_INDEX
@@ -201,7 +203,10 @@ internal fun AppNavigationScaffold(
                 )
                 val layoutInsets = resolveAppNavigationLayoutInsets(
                     useNavigationRail = useNavigationRail,
-                    baseBlurRequested = baseBlurRequested,
+                    baseBlurRequested = shouldExtendContentBehindBottomBar(
+                        baseBlurRequested = baseBlurRequested,
+                        floatingBottomBar = NeriDesign.isClean
+                    ),
                     bottomBarInset = innerPadding.calculateBottomPadding().coerceAtLeast(0.dp),
                     reservedMiniPlayerHeight = pageReservedMiniPlayerHeight
                 )
@@ -261,6 +266,14 @@ private fun bottomBarVisibilityTarget(visible: Boolean): Float =
 private fun bottomBarVisibilityDuration(visible: Boolean): Int =
     if (visible) 280 else 220
 
+// 按下底栏时玻璃透镜会高出底栏顶边，裁剪区向上留出这段余量
+private val BottomBarLensHeadroom = 16.dp
+
+/** Clips like clipToBounds on three sides but lets content rise [headroom] above the top. */
+private fun Modifier.clipToBoundsWithTopHeadroom(headroom: Dp): Modifier = drawWithContent {
+    clipRect(top = -headroom.toPx()) { this@drawWithContent.drawContent() }
+}
+
 private fun Modifier.collapseBottomBarSlot(collapsed: Boolean): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
     // 保留自然测量和动画实例，只释放隐藏chrome占用的Scaffold槽位
@@ -297,7 +310,7 @@ private fun AppScaffoldBottomBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clipToBounds()
+            .clipToBoundsWithTopHeadroom(BottomBarLensHeadroom)
             .collapseBottomBarSlot(yieldsToIme)
             .onGloballyPositioned { coordinates ->
                 if (!yieldsToIme) {
@@ -509,6 +522,7 @@ private fun AppMiniPlayerOverlay(
     onBoundsChanged: (Rect) -> Unit
 ) {
     val controls = rememberMiniPlayerPlaybackControls()
+    val lanControls = moe.ouom.neriplayer.ui.component.playback.lan.rememberLanPlaybackControls()
     val resources = LocalResources.current
     val miniPlayerVisible = floatingPlaybackChromeVisible(
         requested = shouldShowMiniPlayer(miniPlayer.hasSong, showNowPlaying)
@@ -544,7 +558,8 @@ private fun AppMiniPlayerOverlay(
                 hasCurrentSong = miniPlayer.hasSong,
                 clearCover = miniPlayer.song.hasKnownEmptyLocalCover(),
                 isPlaying = controls.playbackRequested,
-                playPauseEnabled = !controls.usbPreparing,
+                playPauseEnabled = !controls.usbPreparing && lanControls.permissions.playPause,
+                skipEnabled = lanControls.permissions.seek,
                 modifier = Modifier.testTag("appMiniPlayer")
                     .onGloballyPositioned { coordinates ->
                         onBoundsChanged(coordinates.boundsInRoot())
@@ -558,8 +573,10 @@ private fun AppMiniPlayerOverlay(
                 isPlaybackWaiting = resolvePlaybackWaiting(
                     playbackRequested = controls.playbackRequested,
                     isPlaying = controls.playing,
-                    usbPlaybackPreparing = controls.usbPreparing
+                    usbPlaybackPreparing = controls.usbPreparing,
+                    lanPreparing = lanControls.preparing
                 ),
+                immediatePlaybackWaiting = lanControls.preparing,
                 isAudioRouteMuted = controls.routeMuted,
                 tabletControls = tabletControls
             )

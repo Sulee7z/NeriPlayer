@@ -27,7 +27,7 @@ This document continues from [README_EN.md](../README_EN.md) and covers build ve
 
 ## Module layout
 
-The project owns 14 Android libraries, organized by business domain and registered in [gradle/owned-modules.txt](../gradle/owned-modules.txt).
+The project owns 15 Android libraries, organized by business domain and registered in [gradle/owned-modules.txt](../gradle/owned-modules.txt).
 
 - Top-level domains live under `modules/<domain>`.
 - Playback and downloads are each split into a rules build (`logic`) and a runtime build (`runtime`).
@@ -42,16 +42,17 @@ The project owns 14 Android libraries, organized by business domain and register
 | [`:database`](../modules/database/README.md) | Room database, entities, DAOs, historical schemas, and upgrades. |
 | [`:native`](../modules/native/README.md) | Native crash handling, DSP effects, USB protocols and PCM calculations, exclusive transport, and third-party libusb; builds and packages `lib_neri.so`. |
 | [`:playback:logic`](../modules/playback/logic/README.md) | Policy decisions, runtime coordinators, PCM/audio processing, and queue rules, with package-level isolation. |
-| [`:playback:runtime`](../modules/playback/runtime/README.md) | Media3 engine, service, source resolution, USB output, effects, floating/Bluetooth lyrics, and host integration. |
+| [`:playback:runtime`](../modules/playback/runtime/README.md) | Media3 engine, service, source resolution, USB output, DLNA / UPnP casting, effects, floating/Bluetooth lyrics, and host integration. |
 | [`:download:logic`](../modules/download/logic/README.md) | Admission, state transitions, retries, scheduling, permits, ownership, commit rules, and metadata codecs. |
 | [`:download:runtime`](../modules/download/runtime/README.md) | Execution, Room queues, managed files, migration/recovery, Workers, and JobService. |
 | [`:lyrics`](../modules/lyrics/README.md) | LRC/YRC/TTML parsing, transforms, timelines, translation alignment, time offsets, and Lyricon/SuperLyric output coordination. |
 | [`:platform`](../modules/platform/README.md) | Protocols, accounts, caches and business services for Bilibili, NetEase, YouTube and Subsonic music server (preview; not sufficiently tested), plus comments, lyric sources, metadata search, matching, and fallback. |
 | [`:local`](../modules/local/README.md) | Settings, local media/playlists, history/statistics, backups, traffic, storage accounting, scans, cleanup, and Android sync host adapters. |
+| [`:ltwlan`](../modules/ltwlan/README.md) | LAN rooms, BeatSync timing, discovery, permissions, and device media volume. |
 | [`:sync`](../modules/sync/README.md) | GitHub/WebDAV transport, encrypted credential state, sessions, compatible codecs, merges, concurrency protection, and Worker policies. |
 | [`:listentogether`](../modules/listentogether/README.md) | Protocol, HTTP/WebSocket transport, identity rules, sessions, reconnects, controls, and playback synchronization. |
 
-These build units are not counted among the 14 owned libraries:
+These build units are not counted among the 15 owned libraries:
 
 - `:app`: Android entry points, Compose screens and cross-domain assembly.
 - `:ksp-annotations` / `:ksp-processor`: settings metadata generation.
@@ -188,7 +189,7 @@ If the previous launch ended with a JVM/native crash or system ANR, the app ente
 - Without manual settings, controls sit at the bottom with a progress bar. Lyrics and translations default to 125% and 115% of phone sizes.
 - Tablets follow system rotation.
 - Landscape Now Playing uses spacious two-pane layouts and always shows the full lyrics pane, without swipe switching of lyric styles.
-- Landscape audio specification display follows the display setting.
+- Quality, playback speed, codec, and audio spec (bit depth, sample rate, bitrate) share one row below the progress bar, each following its own setting.
 
 ### Phone landscape
 
@@ -198,7 +199,7 @@ If the previous launch ended with a JVM/native crash or system ANR, the app ente
 - Playback controls and progress sit at the bottom right, and track actions at the top right.
 - Tablets and portrait use the playback control position preference.
 - The cover page and lyrics page share one layout, each keeping its own font and button-size settings. Horizontal swipes switch between them.
-- The lyrics pane is transparent, artwork has vertical spacing, and audio specifications are hidden.
+- The lyrics pane is transparent and the artwork has vertical spacing. Phone landscape keeps only the audio spec: “Show audio spec below progress bar” shows bit depth, sample rate, and bitrate below the slider. Turning it off removes the row.
 - In short landscape windows, the song edit sheet uses a compact cover and a separately scrolling form. Scrolling the form does not drag the sheet.
 
 ### Onboarding and tablet detail pages
@@ -214,7 +215,7 @@ If the previous launch ended with a JVM/native crash or system ANR, the app ente
 
 - Playback is based on Media3 ExoPlayer and managed by `PlayerManager`.
 - `AudioPlayerService` provides foreground playback, media notifications, MediaSession and basic transport controls.
-- Player code is split by responsibility across `playback/`, `url/`, `resolver/`, `service/`, `effects/`, `lifecycle/`, `watchdog/` and `usb/`.
+- Player code is split by responsibility across `playback/`, `url/`, `resolver/`, `service/`, `effects/`, `lifecycle/`, `watchdog/`, `usb/` and `dlna/`.
 - Shared song and playback state contracts are maintained in `:model`.
 - Playback state is persisted periodically, restoring the queue and state after a process restart.
 - The player layer handles the sleep timer, fade-in/fade-out, crossfade-next and playback mode recovery.
@@ -266,12 +267,19 @@ Safeguards in the player layer:
 
 USB attach handling is controlled by a setting. When it is off, both the Activity alias and the playback service ignore the `USB_DEVICE_ATTACHED` wake path.
 
+### DLNA / UPnP casting
+
+- Split across `protocol/`, `server/`, `audio/`, and `session/` for SSDP discovery, UPnP SOAP / GENA control, a LAN-scoped HTTP Range media server, staged container metadata normalization, and player session bridging.
+- Supports lossless FLAC direct streaming, lossless WAV (optional RIFF ID3v2.3) compatibility fallback, adaptive direct streaming for lossy online tracks, and per-device strict lossless blocking.
+- Supports `SetNextAVTransportURI` next-track pre-queuing and natural track-end continuation across `STOPPED` and `PAUSED_PLAYBACK` renderer transitions.
+
 ## Search and data sources
 
 ### UI search
 
 - `Explore` integrates NetEase, Bilibili and YouTube Music as separate sources, without mixing results.
 - NetEase can switch among songs, playlists and artists. NetEase and Bilibili support lazy pagination.
+- Bilibili search offers songs from the music category, videos from all categories, and creators. Selecting a creator opens their uploader profile. [Explore screenshot](images/bilibili-explore-search.png)
 - Link recognition accepts direct links and share text containing short links.
 - Bilibili video links keep the `p` / `cid` part target.
 - Bilibili collection shares prefer the UGC season from video details and fall back to the linked `season_id`.
@@ -291,6 +299,7 @@ Capabilities:
 
 - Original, translated, phonetic and word-timed lyrics, lyric sharing and manual editing.
 - Besides platform lyrics, LRCLIB is integrated as an external lyrics client.
+- Parsing drops credit lines at the start and end, plus copyright notices and platform promotion lines (such as those Kugou or Kuwo insert) anywhere; when nothing else is left, the original lyrics are kept.
 
 The Match entry in the lyrics editor:
 
@@ -311,7 +320,7 @@ Source preference (`Settings > Lyrics Settings > Source Preference`):
 
 Other lyric sources:
 
-- **Bilibili CC subtitles**: a standalone setting, on by default, effective after signing in to Bilibili.
+- **Bilibili CC subtitles**: a standalone setting, on by default, effective after signing in to Bilibili. Music notes such as ♪ around each AI subtitle line are removed, and cues that hold only notes do not become lyric lines.
 - **Phonetic completion**: when the active source has no phonetics, they are filled in from NetEase while the current source's original and translated text is kept.
 - Phonetics supplied by the source, and phonetics edited or cleared by the user, take precedence over completion.
 
@@ -339,6 +348,8 @@ Other lyric sources:
 - **Cloud storage**: `NeteaseCloudViewModel` pages through `/weapi/v1/cloud/get`.
 - Each item becomes a playable `SongItem` from `simpleSong`, falling back to file name and item metadata.
 - Cloud tracks resolve playback URLs the same way as regular NetEase tracks.
+- The cloud page reuses the regular playlist detail shell (`PlaylistModernDetailFrame`): the header cover comes from the newest uploaded track, and it offers in-order playback, shuffle, repeat modes, header/docked search, batch download and export to a local playlist.
+- While the list is only a loaded prefix, whole-list playback and whole-list export stay disabled; exporting explicitly selected tracks is still allowed.
 
 ## Local data and security
 

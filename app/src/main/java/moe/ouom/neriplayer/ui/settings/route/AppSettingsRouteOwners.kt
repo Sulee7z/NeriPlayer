@@ -12,14 +12,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CoroutineScope
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.core.player.PlayerManager
-import moe.ouom.neriplayer.core.player.metadata.PlayerLyricsProvider
 import moe.ouom.neriplayer.data.model.settings.appearance.AdvancedBlurQuality
 import moe.ouom.neriplayer.data.model.settings.lyrics.LyricFontScales
 import moe.ouom.neriplayer.data.settings.appearance.AdvancedBlurQualityPreference
 import moe.ouom.neriplayer.data.model.settings.playback.PlaybackPreferenceSnapshot
 import moe.ouom.neriplayer.data.settings.SettingsRepository
 import moe.ouom.neriplayer.data.model.settings.appearance.ThemePreferenceSnapshot
-import moe.ouom.neriplayer.data.settings.appearance.isCurrentBuildDimensity
 import moe.ouom.neriplayer.data.local.storage.clearExtraStorageCaches
 import moe.ouom.neriplayer.ui.settings.owner.AppLyricOffsetSettingsOwner
 import moe.ouom.neriplayer.ui.settings.owner.AppSettingsCacheClearOwner
@@ -28,8 +26,9 @@ import moe.ouom.neriplayer.ui.settings.owner.formatExtraCacheClearResult
 import moe.ouom.neriplayer.common.format.formatFileSize
 
 @Composable
-private fun rememberInitialAdvancedBlurQuality() = remember {
-    AdvancedBlurQualityPreference.defaultForDevice(isCurrentBuildDimensity())
+private fun rememberInitialAdvancedBlurQuality(): AdvancedBlurQuality {
+    val context = LocalContext.current
+    return remember(context) { AdvancedBlurQualityPreference.defaultForCurrentDevice(context) }
 }
 
 @Composable
@@ -85,10 +84,7 @@ internal fun rememberAppSettingsCacheClearOwner(application: Application): AppSe
                 PlayerManager.clearStorageCaches(options)
             },
             clearLyricsCache = {
-                PlayerLyricsProvider.clearLyricsCaches(
-                    neteaseLyricsCache = PlayerManager.neteaseLyricsCache,
-                    ytMusicLyricsCache = PlayerManager.ytMusicLyricsCache
-                )
+                PlayerManager.clearLyricsCaches()
             },
             clearExtraCaches = { options ->
                 // Cancel server snapshot writers before the shared Room cleanup.

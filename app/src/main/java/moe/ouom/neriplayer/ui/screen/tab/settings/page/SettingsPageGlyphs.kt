@@ -19,10 +19,13 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -36,7 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import moe.ouom.neriplayer.ui.theme.ContinuousRoundedCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 /** Clean-style section glyph: a rounded white symbol on its own hue, as in system settings. */
 internal data class SettingsPageGlyph(val icon: ImageVector, val tint: Color)
@@ -60,7 +63,7 @@ internal fun SettingsPage.cleanGlyph(): SettingsPageGlyph = when (this) {
     SettingsPage.Accounts -> SettingsPageGlyph(Icons.Rounded.AccountCircle, Indigo)
     SettingsPage.MusicServers -> SettingsPageGlyph(Icons.Rounded.Storage, Indigo)
     SettingsPage.General -> SettingsPageGlyph(Icons.Rounded.Settings, Graphite)
-    SettingsPage.Language -> SettingsPageGlyph(Icons.Rounded.Translate, Blue)
+    SettingsPage.Language, SettingsPage.Content -> SettingsPageGlyph(Icons.Rounded.Translate, Blue)
     SettingsPage.Playback -> SettingsPageGlyph(Icons.Rounded.PlayCircle, Red)
     SettingsPage.AudioQuality -> SettingsPageGlyph(Icons.Rounded.HighQuality, Orange)
     SettingsPage.AudioEffects -> SettingsPageGlyph(Icons.Rounded.GraphicEq, Pink)
@@ -74,6 +77,8 @@ internal fun SettingsPage.cleanGlyph(): SettingsPageGlyph = when (this) {
     SettingsPage.Motion -> SettingsPageGlyph(Icons.Rounded.AutoAwesome, Orange)
     SettingsPage.Lyrics -> SettingsPageGlyph(Icons.Rounded.Lyrics, Violet)
     SettingsPage.ExternalLyrics -> SettingsPageGlyph(Icons.AutoMirrored.Rounded.SpeakerNotes, Mint)
+    SettingsPage.FloatingLyricsStyle -> SettingsPageGlyph(Icons.Rounded.TextFields, Mint)
+    SettingsPage.FloatingLyricsPosition -> SettingsPageGlyph(Icons.Rounded.OpenWith, Mint)
     SettingsPage.XiaomiSuperIsland -> SettingsPageGlyph(Icons.Rounded.Notifications, Orange)
     SettingsPage.Downloads -> SettingsPageGlyph(Icons.Rounded.Download, Green)
     SettingsPage.Storage,
@@ -82,6 +87,7 @@ internal fun SettingsPage.cleanGlyph(): SettingsPageGlyph = when (this) {
     SettingsPage.TrafficManagement -> SettingsPageGlyph(Icons.Rounded.DataUsage, Green)
     SettingsPage.Backup -> SettingsPageGlyph(Icons.Rounded.CloudSync, Blue)
     SettingsPage.ListenTogether -> SettingsPageGlyph(Icons.Rounded.Headphones, Pink)
+    SettingsPage.AppUpdate -> SettingsPageGlyph(Icons.Rounded.SystemUpdate, Green)
     SettingsPage.About -> SettingsPageGlyph(Icons.Rounded.Info, Graphite)
 }
 
@@ -95,7 +101,7 @@ internal fun SettingsPageGlyphTile(
     Box(
         modifier = modifier
             .size(size)
-            .clip(ContinuousRoundedCornerShape(size * 0.28f))
+            .clip(RoundedCornerShape(size * 0.28f))
             .background(glyph.tint),
         contentAlignment = Alignment.Center
     ) {

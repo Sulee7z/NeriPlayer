@@ -65,7 +65,7 @@ internal fun SettingsKugouAuthDialogs(
         onInlineMsgChange(null)
         AppContainer.pauseYouTubeBackgroundWebWorkForForegroundLogin()
         webLoginLauncher.launch(
-            Intent(context, KugouKuwoWebLoginActivity::class.java)
+            moe.ouom.neriplayer.activity.auth.loginIntent(context, KugouKuwoWebLoginActivity::class.java)
                 .putExtra(KugouKuwoWebLoginActivity.EXTRA_PLATFORM, KugouKuwoWebLoginActivity.PLATFORM_KUGOU)
         )
     }
@@ -89,7 +89,7 @@ internal fun SettingsKugouAuthDialogs(
     if (showSheet) {
         SettingsCookieLoginSheet(
             title = stringResource(R.string.platform_kugou),
-            initialTab = 1,
+            initialTab = 0,
             inlineMsg = inlineMsg,
             onInlineMsgChange = onInlineMsgChange,
             onDismiss = onDismissSheet,
@@ -143,7 +143,7 @@ internal fun SettingsKuwoAuthDialogs(
         onInlineMsgChange(null)
         AppContainer.pauseYouTubeBackgroundWebWorkForForegroundLogin()
         webLoginLauncher.launch(
-            Intent(context, KugouKuwoWebLoginActivity::class.java)
+            moe.ouom.neriplayer.activity.auth.loginIntent(context, KugouKuwoWebLoginActivity::class.java)
                 .putExtra(KugouKuwoWebLoginActivity.EXTRA_PLATFORM, KugouKuwoWebLoginActivity.PLATFORM_KUWO)
         )
     }
@@ -167,7 +167,7 @@ internal fun SettingsKuwoAuthDialogs(
     if (showSheet) {
         SettingsCookieLoginSheet(
             title = stringResource(R.string.platform_kuwo),
-            initialTab = 1,
+            initialTab = 0,
             inlineMsg = inlineMsg,
             onInlineMsgChange = onInlineMsgChange,
             onDismiss = onDismissSheet,

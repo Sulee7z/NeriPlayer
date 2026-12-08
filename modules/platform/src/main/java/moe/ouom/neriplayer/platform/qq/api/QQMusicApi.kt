@@ -124,11 +124,7 @@ class QQMusicApi(
 
     /** 当前是否持有可用的 QQ 登录态 (uin + 票据) */
     fun hasLogin(): Boolean {
-        val cookies = cookieProvider()
-        return !cookies["uin"].isNullOrBlank() && (
-            !cookies["qm_keyst"].isNullOrBlank() ||
-                !cookies["p_skey"].isNullOrBlank() || !cookies["skey"].isNullOrBlank()
-            )
+        return moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasQq(cookieProvider())
     }
 
     private fun buildCookieHeader(): String {
@@ -533,7 +529,7 @@ class QQMusicApi(
     suspend fun resolveSongPlayUrl(songMid: String, forceRefresh: Boolean = false): String? {
         if (songMid.isBlank()) return null
         val auth = cookieProvider()
-        val authKey = listOf("uin", "qm_keyst", "p_skey", "skey").joinToString("|") { auth[it].orEmpty() }
+        val authKey = listOf("uin", "qm_keyst", "qqmusic_key", "wxrefresh_token").joinToString("|") { auth[it].orEmpty() }
         val cacheKey = "$songMid:$authKey"
         if (forceRefresh) playUrlCache.remove(cacheKey)
         val now = System.currentTimeMillis()

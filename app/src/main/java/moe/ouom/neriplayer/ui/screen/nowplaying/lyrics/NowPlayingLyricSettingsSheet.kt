@@ -15,7 +15,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
+import moe.ouom.neriplayer.ui.component.common.NeriSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -179,10 +179,19 @@ internal class LyricBehaviorSheetState(initialOffset: Long) {
     var currentOffset by mutableLongStateOf(initialOffset)
         private set
 
+    private var committedOffset = initialOffset
+
     val sliderRange: LyricOffsetSliderRange get() = resolveLyricOffsetSliderRange(currentOffset)
+
+    /** 只有真正变过的值才需要写库，避免「完成」重复提交同一偏移 */
+    val hasPendingOffsetCommit: Boolean get() = currentOffset != committedOffset
 
     fun setSliderValue(value: Float) {
         currentOffset = snapLyricOffset(value)
+    }
+
+    fun markOffsetCommitted() {
+        committedOffset = currentOffset
     }
 }
 
@@ -201,7 +210,14 @@ internal class LyricBehaviorActionOwner(
     }
 
     fun commitOffset() {
-        scope.launch { PlayerManager.updateUserLyricOffset(song, offsetState.currentOffset) }
+        if (!offsetState.hasPendingOffsetCommit) return
+        val offset = offsetState.currentOffset
+        offsetState.markOffsetCommitted()
+        // 面板关闭会回收 rememberCoroutineScope，最后一次拖动触发的写入会被取消，
+        // 表现成「保存的总是上一次的数值」，所以提交必须挂在应用级作用域上
+        AppContainer.launchBackgroundIo {
+            PlayerManager.updateUserLyricOffset(song, offset)
+        }
     }
 }
 
@@ -326,7 +342,11 @@ private fun LyricBehaviorActionLayer(
         onTranslationChange = actions::setTranslation,
         onPhoneticChange = actions::setPhonetic,
         onOffsetCommit = actions::commitOffset,
-        onDismiss = onDismiss
+        onDismiss = {
+            // 直接点「完成」时也要落库，不能只依赖松手回调
+            actions.commitOffset()
+            onDismiss()
+        }
     )
 }
 
@@ -400,7 +420,7 @@ private fun LyricTranslationToggle(
             Text(stringResource(copy.description))
         },
         trailingContent = {
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            NeriSwitch(checked = checked, onCheckedChange = onCheckedChange)
         },
         modifier = Modifier.lyricToggleModifier(true, checked, onCheckedChange),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent)
@@ -434,7 +454,7 @@ private fun LyricPhoneticListItem(
             Text(stringResource(lyricPhoneticHint(translationEnabled, hasPhonetic)))
         },
         trailingContent = {
-            Switch(
+            NeriSwitch(
                 checked = checked,
                 onCheckedChange = lyricPhoneticSwitchAction(hasPhonetic, onCheckedChange),
                 enabled = enabled

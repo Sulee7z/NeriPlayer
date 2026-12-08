@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
+import moe.ouom.neriplayer.core.player.url.resolve.shouldRetryLocalPlaybackResolution
 
 class SongUrlResolutionRetryTest {
 
@@ -71,6 +72,19 @@ class SongUrlResolutionRetryTest {
         assertFalse(shouldRetryLocalPlaybackResolution(song, LocalPlaybackReferenceResolution.NotIndexed, unexpectedLookup))
         assertFalse(shouldRetryLocalPlaybackResolution(song, LocalPlaybackReferenceResolution.Playable("content://audio"), unexpectedLookup))
         assertTrue(shouldRetryLocalPlaybackResolution(song, LocalPlaybackReferenceResolution.TemporarilyUnavailable("provider busy"), unexpectedLookup))
+    }
+
+    @Test
+    fun `lost SAF grants skip retries so playback can fall back immediately`() {
+        val song = SongItem(1L, "Song", "Artist", "Album", 1L, 1_000L, null)
+        val unexpectedLookup: () -> PlayerDownloadAccess = { error("Unexpected download lookup") }
+        assertFalse(
+            shouldRetryLocalPlaybackResolution(
+                song,
+                LocalPlaybackReferenceResolution.PermissionLost("PermissionLost(Permission Denial)"),
+                unexpectedLookup
+            )
+        )
     }
 
 }

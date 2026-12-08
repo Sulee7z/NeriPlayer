@@ -38,6 +38,7 @@ internal object PlaybackStatsJournalCodec {
             addProperty("observedClearedAt", snapshot.observedClearedAt)
             addProperty("playSessionId", snapshot.playSessionId)
             addProperty("playListenedMs", snapshot.playListenedMs)
+            snapshot.playedZone?.let { addProperty("playedZone", it) }
             add("localPlaylistId", snapshot.localPlaylistId?.let { com.google.gson.JsonPrimitive(it) } ?: JsonNull.INSTANCE)
             add("song", songPayload(snapshot.song))
         }
@@ -105,7 +106,8 @@ internal object PlaybackStatsJournalCodec {
                 eventId = value.text("eventId"), playedAt = value.number("playedAt"),
                 observedClearedAt = value.number("observedClearedAt"),
                 playSessionId = value.get("playSessionId")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
-                playListenedMs = value.optionalNumber("playListenedMs") ?: 0L
+                playListenedMs = value.optionalNumber("playListenedMs") ?: 0L,
+                playedZone = if (value.has("playedZone")) value.optionalText("playedZone") else null
             )
             if (!snapshot.hasValidEvent()) throw IOException("Invalid playback journal event")
             return snapshot

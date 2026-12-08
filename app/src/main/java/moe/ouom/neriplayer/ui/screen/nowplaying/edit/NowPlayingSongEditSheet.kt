@@ -109,6 +109,7 @@ import moe.ouom.neriplayer.data.model.stableKey
 import moe.ouom.neriplayer.ui.component.local.LocalSongSyncConfirmDialog
 import moe.ouom.neriplayer.data.model.lyrics.LyricEntry
 import moe.ouom.neriplayer.ui.component.sheet.bottomSheetScrollGuard
+import moe.ouom.neriplayer.ui.feedback.launchOrShowUnavailable
 import moe.ouom.neriplayer.ui.feedback.showNeriSnackbar
 import moe.ouom.neriplayer.lyrics.parser.toEditableLyricsText
 import moe.ouom.neriplayer.ui.viewmodel.NowPlayingViewModel
@@ -117,7 +118,7 @@ import moe.ouom.neriplayer.ui.haptic.HapticIconButton
 import moe.ouom.neriplayer.ui.haptic.HapticTextButton
 import moe.ouom.neriplayer.ui.theme.neriRoundedShape
 import moe.ouom.neriplayer.ui.theme.NeriDesign
-import moe.ouom.neriplayer.ui.theme.neriSearchFieldShape
+import moe.ouom.neriplayer.ui.theme.neriInputFieldShape
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import moe.ouom.neriplayer.ui.screen.nowplaying.lyrics.LyricsEditorSheet
 import moe.ouom.neriplayer.util.media.offlineCachedImageRequest
@@ -423,9 +424,12 @@ fun EditSongInfoSheet(
             onConfirm = {
                 showLocalCoverSyncConfirm = false
                 if (shouldAllowLocalCoverReplacement(actualSong, context)) {
-                    pendingCoverReplacementSong = actualSong
                     clearEditSongInfoFocus()
-                    coverPickerLauncher.launch("image/*")
+                    startEditCoverPicker(
+                        song = actualSong,
+                        launchPicker = { coverPickerLauncher.launchOrShowUnavailable(context, "image/*") },
+                        setPendingSong = { pendingCoverReplacementSong = it }
+                    )
                 }
             },
             onDismiss = { showLocalCoverSyncConfirm = false }
@@ -749,7 +753,7 @@ internal fun EditSongEditableTextField(
         val interactionSource = remember { MutableInteractionSource() }
         val focused by interactionSource.collectIsFocusedAsState()
         val colors = MaterialTheme.colorScheme
-        val shape = neriSearchFieldShape(OutlinedTextFieldDefaults.shape)
+        val shape = neriInputFieldShape()
         val fill = colors.onSurface.copy(alpha = 0.06f)
         // 填充输入框将标签留在内部，避免边框缺口同时裁掉标签下方的底色
         TextField(
@@ -784,7 +788,7 @@ internal fun EditSongEditableTextField(
         modifier = modifier.fillMaxWidth(),
         enabled = enabled,
         singleLine = true,
-        shape = neriSearchFieldShape(OutlinedTextFieldDefaults.shape),
+        shape = neriInputFieldShape(),
         trailingIcon = restoreIcon
     )
 }

@@ -1,4 +1,4 @@
-[English](./README_EN.md) | [中文](./README.md)
+[English](./README_EN.md) | [中文](./README.md) | [Türkçe](./README_TR.md)
 
 <h1 align="center">NeriPlayer</h1>
 
@@ -12,8 +12,8 @@
   <a href="https://github.com/cwuom/NeriPlayer/releases">
     <img alt="Downloads" src="https://img.shields.io/github/downloads/cwuom/NeriPlayer/total?style=social" />
   </a>
-  <a href="https://github.com/cwuom/NeriPlayer/releases">
-    <img alt="Release" src="https://img.shields.io/github/v/release/cwuom/NeriPlayer?include_prereleases&label=Release" />
+  <a href="https://github.com/cwuom/NeriPlayer/releases/latest">
+    <img alt="Stable release" src="https://img.shields.io/github/v/release/cwuom/NeriPlayer?label=Release" />
   </a>
   <img alt="Android 9+" src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" />
   <a href="https://t.me/ouom_pub">
@@ -55,7 +55,7 @@ user-owned data.
 >
 > The project provides no media content, keys, or paywall / DRM / region-bypass mechanisms, and no public cloud library, media proxy, or redistribution service.
 >
-> Online features depend on your authorization on third-party platforms, and VIP or restricted content follows the original platform's rules. YouTube Music capabilities in this document cover account sessions, playback compatibility, and error recovery only.
+> You can browse, search, and play public YouTube Music content available in the selected region as a guest. Personal libraries require account authorization. Member-only and restricted content remains subject to the provider's rules.
 >
 > This project and its maintainer do not accept any sponsorship, donation, or commercial funding.
 
@@ -79,19 +79,19 @@ user-owned data.
 | :--- | :--- |
 | **Multi-Source & Self-Hosted** | NetEase Cloud Music, Bilibili, YouTube Music, local audio, and Navidrome / OpenSubsonic (Preview) in one shared queue |
 | **Lyrics** | Line- and word-synced LRC / YRC / TTML, Bilibili CC subtitles, translation, transliteration, and multi-source matching; floating, status-bar, Bluetooth / car, and system outputs |
-| **Audio & Visuals** | Media3 engine, self-built DSP, 10-band EQ, AutoEQ, 32-bit output, USB exclusive mode; Material You and Clean themes, fluid background, widgets, and launcher shortcuts |
+| **Audio & Visuals** | Media3 engine, self-built DSP, 10-band EQ, AutoEQ, 32-bit output, USB exclusive mode, DLNA / UPnP casting; Material You and Clean themes, fluid background, widgets, and launcher shortcuts |
 | **Local-First & User-Owned Sync** | Data stays on the device by default; optional metadata sync to your own GitHub repository or WebDAV remote |
 | **Built-In Recovery** | Offline mode, safe mode, JVM / Native crash logs, ANR traces, and debug probes |
 
 ## About
 
-NeriPlayer is a native Android audio player built with **Jetpack Compose + Media3**. It brings **NetEase Cloud Music**, **Bilibili**, **YouTube Music**, **self-hosted music servers**, and **local audio** into one playback and library experience. Local playback needs no account; online features use your authorization on the corresponding platform.
+NeriPlayer is a native Android audio player built with **Jetpack Compose + Media3**. It brings **NetEase Cloud Music**, **Bilibili**, **YouTube Music**, **self-hosted music servers**, and **local audio** into one playback and library experience. Local playback and public YouTube Music content are available to guests. Personal libraries require signing in to the corresponding platform.
 
 - **Self-hosted music (Preview)**: connect Navidrome / OpenSubsonic under Library → Music servers to browse and search albums, songs, and artists, with the existing player, artwork, lyrics, local favorites, playlists, and original-file offline downloads (see [Connecting a music server](#connecting-a-music-server)).
 - **Local-first**: cache, downloads, playlists, history, settings, and auth data are stored on the device.
 - **Optional sync**: playlists, favorites, recent plays, and playback stats can sync to your own GitHub repository (private by default when created in-app) or a WebDAV remote.
 - **User-owned data**: synced data goes only to storage you control, never through a maintainer-operated server.
-- **Account safety**: to avoid triggering third-party risk control, NeriPlayer never uploads playback history or stats to those platforms.
+- **Account safety**: playback history and stats are not sent to third-party platforms by default. If you want platform rankings or watch history, turn on NetEase / Bilibili listening history sync separately in Settings → Third-party Sign-in.
 
 > 💡 **Three independent features**
 >
@@ -111,7 +111,7 @@ Architecture, startup flow, and tests are covered in [docs/implementation_EN.md]
 3. Open Library → Music servers, pick a profile, and browse or search albums, songs, and artists. Open an artist to see their albums.
 4. Switching categories keeps your query; searching inside an album filters only that album.
 5. Play a song, or add it to favorites, the queue, or a local playlist.
-6. Lyrics come from the server's structured lyrics first, then the standard lyrics endpoint.
+6. Lyrics come from the server's structured lyrics first, then the standard lyrics endpoint; when server lyrics are missing, the player reuses the local-song online lyric matcher while respecting manual edits, explicit clearing, and lyric-source preferences. Matches stay in the client without modifying server files.
 7. Long-press a song or select several, then choose Download to local. If the server allows it, files keep their original format, with progress and retries in the download manager.
 8. Finished downloads appear under Local music → Downloaded and stay playable offline or after you remove the profile.
 
@@ -137,8 +137,9 @@ See the [API contract](docs/music-server-api.md) for protocol and client behavio
 - **Multi-source and local playback**: NetEase Cloud Music, Bilibili, YouTube Music, and local audio share one queue.
 - **Playback fallback**: NetEase lowers quality first; with the Bilibili fallback on, candidates are matched by title, artist, and duration, and repeated failures are skipped.
 - **YouTube Music compatibility**: valid identity cookies are kept and rotated; if a cached `player.js` or playback candidate fails, playback falls back to EJS / HLS.
-- **Audio effects**: self-built DSP with built-in presets, a 10-band equalizer, AutoEQ import, loudness leveling, and 32-bit high-resolution output. Everything is bypassed when off.
+- **Audio effects**: self-built DSP with built-in presets, a 10-band equalizer, AutoEQ import, per-track loudness leveling (remembers each song, reads ReplayGain tags, per-source offsets), and 32-bit high-resolution output. Everything is bypassed when off.
 - **USB exclusive output**: bit-perfect output to UAC1.0 and UAC2.0 Type I PCM DACs; responding to USB attach events can be turned off.
+- **DLNA / UPnP casting**: scan or manually add LAN renderers from the Now Playing output sheet, with lossless FLAC pass-through, WAV compatibility fallback, and adaptive direct streaming.
 - **Background playback**: music keeps playing through the foreground media service after you switch apps or swipe NeriPlayer out of Recents.
 - **Floating-window keep-alive**: optional invisible 1-pixel window that makes it less likely for the system to freeze background playback.
 - **Playback behavior**: fade in/out, crossfade, pause on Bluetooth disconnect, mixing with other apps, and audio focus policy. Resume position and play mode are restored on launch.
@@ -158,8 +159,8 @@ See the [API contract](docs/music-server-api.md) for protocol and client behavio
   - Requires sign-in and a network connection.
   - The entry is hidden when playback falls back to Bilibili or local audio.
 - **Category browsing**: local, favorites, NetEase Cloud Music, YouTube Music, and Bilibili entries. YouTube Music can be disabled entirely, and Bilibili music can be hidden from the home page alone.
-- **Home discovery**: recently used playlists, charts, new songs, daily picks, Private FM, curated playlists, and radar playlists; a refresh updates every section.
-- **Search**: per-platform search, with paging on NetEase Cloud Music and Bilibili.
+- **Home discovery**: the domestic home shows charts, daily picks, and radar playlists. To choose which types of YouTube Music recommendations appear on the international home, open **Home & startup → Your recommendations** and toggle tracks, playlists, albums, or artists. Each home keeps its own layout.
+- **Search**: per-platform search, with paging on NetEase Cloud Music, Bilibili, and YouTube Music.
 - **Link recognition**: paste a share text with a title or short link to resolve NetEase Cloud Music, Bilibili, and YouTube Music content.
 - **Import and batch artwork**: share import and folder scanning, plus one-tap batch matching and embedding of lyrics and artwork for local songs.
 - **Local artists and playlists**: grouped by display artist, with sorting, block insertion, and undo for deletions.
@@ -177,7 +178,7 @@ See the [API contract](docs/music-server-api.md) for protocol and client behavio
 ### 🔄 Sync, stats, and backup
 
 - **GitHub / WebDAV sync**: playlists, favorites, recent plays, deletion records, and playback stats, stored on remotes you own.
-- **Playback stats**: play counts and listening time per track, with day / week / month / year views.
+- **Playback stats**: explore track, artist, and album rankings, listening days, and listening by weekday and hour. Browse by day, week, month, year, or a custom date range. With sync enabled, recorded hourly totals are available across devices. Each listening interval's exact start and end times stay on the device that recorded it.
 - **Traffic stats**: split into Wi-Fi, mobile, and roaming.
 - **Backup and restore**: playlist JSON import and export.
 - **Configuration export**: excludes login state by default; optionally encrypted with auth included.
@@ -187,29 +188,33 @@ See the [API contract](docs/music-server-api.md) for protocol and client behavio
 - **Two UI styles**: Material You and a preview **Clean** style, which supports liquid glass.
 - **Theme and display**: dynamic color, custom background, lyric font size, and UI scaling (0.6–1.2x on phones, 0.6–1.5x in car mode).
 - **Fluid background**: a cover-colored `RuntimeShader` background on the player page that reacts to audio (Android 13+).
-- **Desktop and car**: three widget sizes, launcher shortcuts, and Bluetooth car metadata.
+- **Desktop and car**: three widget sizes with standard and fully transparent variants; the mini player uses sharp artwork and bottom playback controls. Launcher shortcuts and Bluetooth car metadata are supported.
 - **Large screens**: tablet landscape pins a full lyrics column; phone landscape switches between cover and lyrics.
 
 ### 👥 Listen Together
 
+- **Unified entry**: switch between Cloud and LAN using the sliding tabs under Now Playing → More → Listen Together. The tablet mini-player and Settings use the same grouping.
 - **Rooms**: create or join a room with real-time WebSocket sync.
 - **Joining**: the first join needs an invite key; reconnects use a member key.
 - **Synced state**: host / listener roles, repeat and shuffle modes, clock-offset correction, and host offline recovery.
 - **Playback candidates**: the host can share up to 3 candidates; listeners resolve them with their own quality policy first.
+
+- **LAN Listen Together** lets devices on the same Wi-Fi discover rooms or join by address. Manage rooms from the speaker button in the player, Now Playing → More, or Settings → Listen Together. The host can share audio, cover art, and lyrics. Members can play and pause by default. The Progress permission controls both skipping and seeking and is enabled by default. They can see the room volume and adjust their own device volume and timing offset. If the host grants volume control, members can also drag the room volume slider to adjust all devices together or change just the host device’s volume. Permission settings are saved on the host device. LAN rooms run separately from cloud rooms and currently do not support USB exclusive output. See the [module documentation](modules/ltwlan/README.md).
 
 ### 🛟 Stability and diagnostics
 
 - **Offline mode**: detects network state and uses only local files and cache when offline.
 - **Safe mode**: after a JVM / Native crash or system ANR, enter safe mode to export logs.
 - **Developer mode**: tap the version number 7 times to enable debug probes and the log viewer.
+- **In-app updates**: check manually anytime in Settings → About → App updates and choose the Release, Nightly, or CI channel. Automatic checks are off by default; turn them on during setup or on that page. They apply to Release only. Delta packages are preferred, every package is verified with SHA-256 before installing, and a failed patch falls back to the full APK.
 
 ---
 
 ## Getting Started
 
-### a. Download a Release build (recommended)
+### a. Download the stable release (recommended)
 
-Go to [GitHub Releases](https://github.com/cwuom/NeriPlayer/releases) and download the APK for your device architecture.
+Download the APK for your device architecture from the [latest stable release](https://github.com/cwuom/NeriPlayer/releases/latest).
 
 | APK Architecture (ABI) | Target Devices |
 | :--- | :--- |
@@ -218,16 +223,23 @@ Go to [GitHub Releases](https://github.com/cwuom/NeriPlayer/releases) and downlo
 | `x86` / `x86_64` | Desktop emulators, Intel devices, or Chromebooks |
 
 > [!IMPORTANT]
-> Releases are pushed manually after a batch of features is finished and may contain undiscovered issues.
+> We publish stable releases manually once a batch of features is complete and passes testing. Some issues may still go undetected.
 
-### b. Download a CI build
+### b. Download a Nightly prerelease
 
-1. Go to [GitHub Actions](https://github.com/cwuom/NeriPlayer/actions), download the Artifacts from the latest successful build, and extract them.
+Choose a prerelease marked **Nightly** on [GitHub Releases](https://github.com/cwuom/NeriPlayer/releases). Each Nightly includes a signed APK for each of the four architectures listed above. CI checks the latest commit on the default branch daily at 22:00 (UTC+8) and publishes at most one Nightly per commit. Only the latest Nightly is kept.
+
+If you run into a problem with a Nightly prerelease, you’re welcome to [report it anytime](https://github.com/cwuom/NeriPlayer/issues/new?template=bug-report.yml). Include the build version and steps to reproduce the problem so we can investigate.
+
+### c. Download a CI build
+
+1. Go to [Android CI](https://github.com/cwuom/NeriPlayer/actions/workflows/android_ci.yml), download the Artifacts from the latest successful build, and extract them.
 2. Or visit [NeriPlayer CI Builds](https://t.me/neriplayer_ci).
+3. Or pick the CI channel in Settings → About → App updates. After every master push that passes CI, the APK is synced to the rolling [`ci-build`](https://github.com/cwuom/NeriPlayer/releases/tag/ci-build) prerelease.
 
-> Master CI uploads an `arm64-v8a` APK by default; the manual Release workflow builds multi-ABI APKs.
+> CI on the master branch uploads an `arm64-v8a` APK by default.
 
-### c. Local build
+### d. Local build
 
 1. Clone the repository and initialize submodules:
    ```bash
@@ -279,7 +291,9 @@ For release build and signing details, see [CONTRIBUTING_EN.md](./CONTRIBUTING_E
 
 ### YouTube Music
 
-- Login, home and library playlist browsing, playlist details, search, and playback compatibility.
+- Enable international mode in Settings → Language and content to show YouTube Music recommendations on Home. Explore supports songs, videos, artists, albums, featured playlists, and community playlists.
+- You can change the app language at any time. With international mode on, select your content language and region on the same page. Under Content & discovery, choose how playlists are recommended and whether to hide explicit content or music videos. The globe icon on the international home screen opens this page. Devices with their system region set to mainland China default to Simplified Chinese for the content language and Japan for the content region.
+- Eligible signed-in sessions renew automatically. Account settings show the renewal status. Network settings support HTTP and SOCKS5 proxies and DNS over HTTPS (DoH).
 - Content access is subject to platform rules and account permissions.
 
 ### Self-Hosted Music Server (Navidrome / OpenSubsonic)
@@ -307,7 +321,7 @@ When online, tap a desktop-synced Bilibili multipart video in My Favorites or a 
 
 Build versions, module boundaries, and key implementation paths are documented separately:
 
-- [docs/implementation_EN.md](./docs/implementation_EN.md): build versions, the 14 owned libraries, entry points and navigation, playback and caching, search and data sources, local data and safety, downloads and backup.
+- [docs/implementation_EN.md](./docs/implementation_EN.md): build versions, the 15 owned libraries, entry points and navigation, playback and caching, search and data sources, local data and safety, downloads and backup.
 - [CONTRIBUTING_EN.md](./CONTRIBUTING_EN.md#project-layout): module boundaries, extension paths, tests, and submission rules.
 
 ---
@@ -330,7 +344,7 @@ In the app's Settings you can set the server address, test availability, and res
 - Room IDs are 6 readable characters.
 - Nicknames are 1–24 characters: Chinese, Latin letters, and digits.
 - The first join must use the key in the invite link.
-- Local songs cannot create a room.
+- Cloud rooms support online tracks. LAN rooms also support local audio.
 
 For the full protocol, event model, and deployment details, see [np-submodule/NeriPlayer-LTW/README.md](./np-submodule/NeriPlayer-LTW/README.md).
 
@@ -406,6 +420,7 @@ Shipped work is tracked in [Releases](https://github.com/cwuom/NeriPlayer/releas
 ### Audio output
 
 - 32-bit high-resolution output bypasses loudness leveling, channel balance, audio visualization, and in-app playback speed. Turn it off when you need those features.
+- DLNA / UPnP casting requires the phone and renderer on the same LAN; while casting, decoding happens on the remote renderer so local DSP effects and playback speed are bypassed.
 
 ### Bluetooth car
 
@@ -431,7 +446,8 @@ Shipped work is tracked in [Releases](https://github.com/cwuom/NeriPlayer/releas
 
 ### Other
 
-- Long-audio position memory never overrides a start position you set, and is not written back to third-party platform history.
+- Long-audio position memory never overrides a start position you set, and is not itself written back to third-party platform history.
+- Listening history sync (off by default) is turned on per platform in Settings → Third-party Sign-in. A NetEase song counts toward listening records and rankings after 30 seconds or when it finishes, listed under this phone's name (such as OnePlus 15); Bilibili receives playback progress, and nothing is sent while the account has history paused on Bilibili. Failed reports never affect playback and are not retried.
 - Bilibili SponsorBlock queries a public API and is disabled in Listen Together rooms.
 
 ---
@@ -443,7 +459,7 @@ Shipped work is tracked in [Releases](https://github.com/cwuom/NeriPlayer/releas
 - Cache, downloads, local playlists, history, playback stats, settings, and auth data are stored on the device.
 - Metadata such as playlists, favorites, history, and playback stats syncs only when you enable GitHub or WebDAV sync.
 - Audio cache, downloaded files, cookies, and playback tokens are never uploaded to the developer.
-- For account safety, local playback history and stats are never written back to third-party music platforms.
+- Playback history and stats are not sent to third-party platforms by default. Only after you enable listening history sync in Settings → Third-party Sign-in are song / video IDs, listening time, and playback progress sent to NetEase Cloud Music or Bilibili under your account. NetEase also gets a playback device named after this phone (its device name in system settings, or the maker and model), whose ID is derived from the login and that name, not from hardware identifiers.
 - Configuration exports exclude login state by default; including it exports auth and sync credentials, so set a password and keep it private.
 - Android system cloud backup and device transfer are disabled by default.
 - Access logs and risk-control policies on third-party platforms are handled under those platforms' own privacy policies.
@@ -459,13 +475,18 @@ Shipped work is tracked in [Releases](https://github.com/cwuom/NeriPlayer/releas
 - [accompanist-lyrics-ui](https://github.com/6xingyv/accompanist-lyrics-ui): A karaoke lyrics composable
 - [LDDC](https://github.com/chenmozhijin/LDDC): Multi-platform lyric matching tool; reference for manual matching UX
 - [Metrolist](https://github.com/MetrolistGroup/Metrolist): YouTube Music client for Android
-- [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler): HyperOS enhancement module
+- The original fluid background shader for the Now Playing screen was based on the shader in [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler).
+- [BeatSync](https://github.com/freeman-jiang/beatsync) by freeman-jiang provides the paired-probe clock synchronization algorithm for LAN Listen Together and the reference implementation used to test the Kotlin port.
+- [AndroidX Media3](https://github.com/androidx/media) provides progressive audio playback and pitch-preserving speed adjustments for LAN room members.
+- [Java-WebSocket](https://github.com/TooTallNate/Java-WebSocket) provides the host’s WebSocket server for room control messages.
+- [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd) provides the host’s HTTP server for sharing audio with room members.
+- [OkHttp](https://github.com/square/okhttp) lets members connect to the room and stream the shared audio.
 
 ---
 
 ## Contributing, Support, and License
 
-- **Contributing**: read [CONTRIBUTING_EN.md](./CONTRIBUTING_EN.md) first. Core playback, local data, sync, and recovery paths are maintained first, and Releases are pushed manually in feature batches.
+- **Contributing**: read [CONTRIBUTING_EN.md](./CONTRIBUTING_EN.md) first. Core playback, local data, sync, and recovery paths are maintained first, and stable releases are published manually in feature batches.
 - **Support**: donations are not accepted; issues, pull requests, and shared usage feedback are welcome.
 - **License**: NeriPlayer is released under **GPL-3.0**. You may use, modify, and distribute it, and modified distributions must stay under GPL-3.0. Full terms are in [LICENSE](./LICENSE).
 - **Native source license**: the [native source license note](./modules/native/src/main/cpp/README.md) grants an alternative license with attribution conditions for the NeriPlayer-owned native sources it lists. Third-party sources and unlisted content are excluded.

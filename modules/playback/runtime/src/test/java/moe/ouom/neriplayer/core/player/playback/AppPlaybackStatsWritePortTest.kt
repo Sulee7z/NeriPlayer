@@ -101,7 +101,7 @@ class AppPlaybackStatsWritePortTest {
             val snapshot = snapshot()
             doAnswer { throw IOException("song storage unavailable") }.`when`(fixture.injectedStats)
                 .recordListenDeltaNow(snapshot.song, snapshot.listenedMs, snapshot.playCountIncrement,
-                    snapshot.scheduleSync, snapshot.eventId, snapshot.playedAt, snapshot.observedClearedAt)
+                    snapshot.scheduleSync, snapshot.eventId, snapshot.playedAt, snapshot.observedClearedAt, snapshot.playedZone)
             try {
                 AppPlaybackStatsWritePort.record(snapshot)
                 error("the song write must fail")
@@ -132,16 +132,13 @@ class AppPlaybackStatsWritePortTest {
         val injectedPlaylist = mock(LocalPlaylistPlaybackStatsRepository::class.java)
         val singletonStats = mock(PlaybackStatsRepository::class.java)
         val singletonPlaylist = mock(LocalPlaylistPlaybackStatsRepository::class.java)
-        private val registry = requireNotNull(field(PlayerDependencies::class.java, "registry").get(null))
-        private val environment = field(registry.javaClass, "environment")
         private val applicationField = field(AppPlaybackStatsWritePort::class.java, "application")
         private val statsSingleton = field(PlaybackStatsRepository::class.java, "INSTANCE")
         private val playlistSingleton = field(LocalPlaylistPlaybackStatsRepository::class.java, "instance")
-        private val previous = listOf(environment.get(registry), applicationField.get(null),
-            statsSingleton.get(null), playlistSingleton.get(null))
+        private val previousEnvironment = PlayerDependencies.replaceForTest(null)
+        private val previous = listOf(applicationField.get(null), statsSingleton.get(null), playlistSingleton.get(null))
 
         init {
-            environment.set(registry, null)
             applicationField.set(null, null)
             statsSingleton.set(null, singletonStats)
             playlistSingleton.set(null, singletonPlaylist)
@@ -172,19 +169,19 @@ class AppPlaybackStatsWritePortTest {
 
         suspend fun verifySongRecord(stats: PlaybackStatsRepository, snapshot: PlaybackStatsSnapshot) {
             verify(stats).recordListenDeltaNow(snapshot.song, snapshot.listenedMs, snapshot.playCountIncrement,
-                snapshot.scheduleSync, snapshot.eventId, snapshot.playedAt, snapshot.observedClearedAt)
+                snapshot.scheduleSync, snapshot.eventId, snapshot.playedAt, snapshot.observedClearedAt, snapshot.playedZone)
         }
 
         override fun close() {
-            environment.set(registry, previous[0])
-            applicationField.set(null, previous[1])
-            statsSingleton.set(null, previous[2])
-            playlistSingleton.set(null, previous[3])
+            PlayerDependencies.replaceForTest(previousEnvironment)
+            applicationField.set(null, previous[0])
+            statsSingleton.set(null, previous[1])
+            playlistSingleton.set(null, previous[2])
         }
 
         private fun field(type: Class<*>, name: String): Field = type.getDeclaredField(name).apply { isAccessible = true }
     }
 
     private fun snapshot() = PlaybackStatsSnapshot(SongItem(1, "synthetic", "artist", "album", 1, 60_000, null),
-        15_000, 1, false, 42, "event", 1_700_000_000_000, 100)
+        15_000, 1, false, 42, "event", 1_700_000_000_000, 100, "Asia/Kathmandu")
 }

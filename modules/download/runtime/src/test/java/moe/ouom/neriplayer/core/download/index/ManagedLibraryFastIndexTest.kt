@@ -3,7 +3,7 @@ package moe.ouom.neriplayer.core.download.index
 import java.nio.file.Files
 import java.security.MessageDigest
 import moe.ouom.neriplayer.data.model.download.DownloadedAudioEmbeddingState
-import moe.ouom.neriplayer.core.download.ManagedDownloadStorage
+import moe.ouom.neriplayer.data.model.youtube.music.YouTubeContentLabel
 import moe.ouom.neriplayer.core.download.policy.publication.isFinalizedDownloadedMetadata
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -13,13 +13,16 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import moe.ouom.neriplayer.data.model.download.DownloadedAudioMetadata
+import moe.ouom.neriplayer.core.download.StoredEntry
+import moe.ouom.neriplayer.core.download.storage.operation.content.shouldPersistFastIndex
+import moe.ouom.neriplayer.core.download.storage.operation.lifecycle.emptyDownloadLibrarySnapshot
 
 class ManagedLibraryFastIndexTest {
     @Test
     fun `fast index write is blocked when metadata is incomplete`() {
-        val snapshot = ManagedDownloadStorage.emptyDownloadLibrarySnapshot().copy(
+        val snapshot = emptyDownloadLibrarySnapshot().copy(
             audioEntriesWithoutMetadata = listOf(
-                ManagedDownloadStorage.StoredEntry(
+                StoredEntry(
                     name = "song.mp3",
                     reference = "content://audio/song",
                     mediaUri = "content://audio/song",
@@ -31,23 +34,23 @@ class ManagedLibraryFastIndexTest {
             rootEntriesComplete = true
         )
 
-        assertEquals(false, ManagedDownloadStorage.shouldPersistFastIndex(snapshot))
+        assertEquals(false, shouldPersistFastIndex(snapshot))
     }
 
     @Test
     fun `fast index write is blocked when sidecar enumeration is incomplete`() {
-        val snapshot = ManagedDownloadStorage.emptyDownloadLibrarySnapshot().copy(
+        val snapshot = emptyDownloadLibrarySnapshot().copy(
             rootEntriesComplete = true,
             sidecarEntriesComplete = false
         )
 
-        assertFalse(ManagedDownloadStorage.shouldPersistFastIndex(snapshot))
+        assertFalse(shouldPersistFastIndex(snapshot))
     }
 
     @Test
     fun `index round trips and sorts entries`() {
         val entries = listOf(
-            entry("z-song"),
+            entry("z-song").copy(youtubeContentLabel = YouTubeContentLabel.EXPLICIT_MUSIC_VIDEO),
             entry("a-song")
         )
         val raw = ManagedLibraryFastIndex.encode("library", "03", entries, 42L)
@@ -56,6 +59,7 @@ class ManagedLibraryFastIndexTest {
 
         assertNotNull(restored)
         assertEquals(listOf("a-song", "z-song"), restored?.entries?.map { it.stableKey })
+        assertEquals(listOf(null, YouTubeContentLabel.EXPLICIT_MUSIC_VIDEO), restored?.entries?.map { it.youtubeContentLabel })
         assertEquals("library", restored?.libraryId)
     }
 

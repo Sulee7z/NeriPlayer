@@ -65,9 +65,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.ui.component.overlay.DensityScaledAlertDialog as AlertDialog
+import moe.ouom.neriplayer.ui.component.overlay.DialogActionTextButton
 import moe.ouom.neriplayer.ui.feedback.NeriSnackbarHost
 import moe.ouom.neriplayer.ui.feedback.showNeriSnackbar
 import moe.ouom.neriplayer.ui.navigation.LocalMiniPlayerHeight
+import moe.ouom.neriplayer.ui.navigation.NavigationHostPageContentWindowInsets
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.MiuixSettingsSectionCard
 import moe.ouom.neriplayer.ui.theme.ContinuousRoundedCornerShape
 import moe.ouom.neriplayer.R as AppR
@@ -116,6 +118,7 @@ internal fun TextLogFileListScreen(
     }
 
     Scaffold(
+        contentWindowInsets = NavigationHostPageContentWindowInsets,
         containerColor = Color.Transparent,
         snackbarHost = {
             NeriSnackbarHost(hostState = snackbarHostState, bottomPadding = LocalMiniPlayerHeight.current)
@@ -168,8 +171,8 @@ private fun TextLogClearConfirmDialog(
         title = { Text(stringResource(AppR.string.dialog_confirm_clear)) },
         text = { Text(stringResource(messageRes)) },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(CoreCommonR.string.common_clear_all), color = MaterialTheme.colorScheme.error)
+            DialogActionTextButton(onClick = onConfirm, destructive = true) {
+                Text(stringResource(CoreCommonR.string.common_clear_all))
             }
         },
         dismissButton = {

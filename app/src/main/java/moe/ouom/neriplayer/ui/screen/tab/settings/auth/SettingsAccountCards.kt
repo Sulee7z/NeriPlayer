@@ -50,7 +50,9 @@ internal enum class SettingsAccountPlatform(val key: String, val iconRes: Int, v
     Netease("netease", CoreCommonR.drawable.ic_netease_cloud_music, AppR.string.platform_netease),
     Bilibili("bilibili", CoreCommonR.drawable.ic_bilibili, AppR.string.platform_bilibili),
     YouTube("youtube", CoreCommonR.drawable.ic_youtube, CoreCommonR.string.common_youtube),
-    QqMusic("qq", R.drawable.ic_qq_music, CoreCommonR.string.settings_qq_music)
+    QqMusic("qq", R.drawable.ic_qq_music, CoreCommonR.string.settings_qq_music),
+    Kugou("kugou", R.drawable.ic_music_account, CoreCommonR.string.platform_kugou),
+    Kuwo("kuwo", R.drawable.ic_music_account, CoreCommonR.string.platform_kuwo)
 }
 
 internal data class SettingsAccountCardUiState(
@@ -59,7 +61,8 @@ internal data class SettingsAccountCardUiState(
     val authorizationComplete: Boolean = false,
     val savedAtLabel: String? = null,
     val profile: SettingsAccountProfile? = null,
-    val profileLoading: Boolean = false
+    val profileLoading: Boolean = false,
+    val profileSignedOut: Boolean = false
 )
 
 @Composable
@@ -89,7 +92,9 @@ internal fun SettingsAccountCardsContent(
                     SettingsAccountPlatform.Netease -> "manual:netease_login"
                     SettingsAccountPlatform.Bilibili -> "manual:bili_login"
                     SettingsAccountPlatform.YouTube -> "manual:youtube_login"
-                    SettingsAccountPlatform.QqMusic -> null
+                    SettingsAccountPlatform.QqMusic -> "manual:qq_login"
+                    SettingsAccountPlatform.Kugou -> "manual:kugou_login"
+                    SettingsAccountPlatform.Kuwo -> "manual:kuwo_login"
                 },
                 highlightTargetId = highlightTargetId,
                 highlightPulse = highlightPulse,
@@ -113,7 +118,7 @@ private fun SettingsAccountCard(
     suppressInactiveNavigationSurface: Boolean,
     fallbackColor: Color?
 ) {
-    val supported = account.platform != SettingsAccountPlatform.QqMusic
+    val supported = true
     val key = account.platform.key
     val highlightModifier = if (targetId != null) {
         Modifier.settingsHighlightTarget(targetId, highlightTargetId, highlightPulse, onHighlightFinished)
@@ -196,7 +201,7 @@ private fun SettingsAccountIdentity(
     modifier: Modifier = Modifier
 ) {
     val platformName = stringResource(account.platform.titleRes)
-    val supported = account.platform != SettingsAccountPlatform.QqMusic
+    val supported = true
     Row(
         modifier = modifier.fillMaxWidth().testTag("settingsAccountIdentity:${account.platform.key}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -229,6 +234,8 @@ private fun SettingsAccountIdentity(
                     text = account.profile?.nickname ?: stringResource(
                         when {
                             account.profileLoading -> CoreCommonR.string.settings_account_profile_loading
+                            account.hasSavedAuthorization && account.profileSignedOut ->
+                                CoreCommonR.string.settings_account_profile_signed_out
                             account.hasSavedAuthorization -> CoreCommonR.string.settings_account_profile_unavailable
                             else -> CoreCommonR.string.settings_account_sign_in_hint
                         }

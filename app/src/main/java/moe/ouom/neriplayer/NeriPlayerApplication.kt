@@ -25,6 +25,7 @@ package moe.ouom.neriplayer
 
 import android.app.Application
 import android.content.res.Configuration
+import moe.ouom.neriplayer.common.locale.DeviceLocale
 import android.os.Build
 import android.webkit.WebView
 import androidx.work.Configuration as WorkConfiguration
@@ -48,7 +49,6 @@ import moe.ouom.neriplayer.core.startup.app.AppStartupPlanner
 import moe.ouom.neriplayer.core.startup.app.WebViewDataDirectorySuffix
 import moe.ouom.neriplayer.core.startup.app.YouTubeMusicUiGatewayInitializer
 import moe.ouom.neriplayer.core.player.shizuku.AndroidRuntimeCompatibility
-import moe.ouom.neriplayer.data.auth.youtube.YouTubeAuthRotationWorker
 import moe.ouom.neriplayer.data.local.media.metadata.LocalMediaMetadataRecoveryStore
 import moe.ouom.neriplayer.data.playlist.favorite.FavoritePlaylistRepository
 import moe.ouom.neriplayer.data.settings.playback.readPlaybackPreferenceSnapshotSync
@@ -79,16 +79,19 @@ class NeriPlayerApplication : Application(), WorkConfiguration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        AndroidRuntimeCompatibility.installHiddenApiExemptions()
-        AppFeedback.initialize(this)
-        installPlayerDependencies(this)
-        // 冷启动首个播放点击可能早于 Compose 的 SideEffect, 先把 Application 绑给播放器
-        PlayerManager.bindApplication(this)
         val runningInMainProcess = AppProcessClassifier.isMainProcess(
             currentProcessName = getProcessName(),
             configuredMainProcessName = applicationInfo.processName,
             packageName = packageName
         )
+        // WebView 登录进程不碰隐藏 API，豁免只留给跑播放器和厂商歌词的主进程
+        if (runningInMainProcess) {
+            AndroidRuntimeCompatibility.installHiddenApiExemptions()
+        }
+        AppFeedback.initialize(this)
+        installPlayerDependencies(this)
+        // 冷启动首个播放点击可能早于 Compose 的 SideEffect, 先把 Application 绑给播放器
+        PlayerManager.bindApplication(this)
         installPlaybackStatsCaptureBarrier(runningInMainProcess)
         configureWebViewDataDirectoryIfNeeded(runningInMainProcess)
 
@@ -99,7 +102,7 @@ class NeriPlayerApplication : Application(), WorkConfiguration.Provider {
             safeModeRequested = runningInMainProcess && SafeModeManager.shouldEnterSafeMode(this)
         )
         if (startupPlan.shouldCapturePreviousAnr) {
-            AnrWatchdog.capturePreviousAnrIfNeeded(this)
+            AnrWatchdog.capturePreviousAnrInBackground(this)
         }
         ExceptionHandler.init(
             this,
@@ -121,7 +124,8 @@ class NeriPlayerApplication : Application(), WorkConfiguration.Provider {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        LanguageManager.applyLanguage(this)
+        DeviceLocale.refresh(this)
+        LanguageManager.applyLanguage(this, refreshPlatformLocales = true)
         if (AppProcessClassifier.isMainProcess(
                 currentProcessName = getProcessName(),
                 configuredMainProcessName = applicationInfo.processName,
@@ -150,6 +154,7 @@ class NeriPlayerApplication : Application(), WorkConfiguration.Provider {
 
             NativeCrashHandler.init(this)
             AppContainer.initialize(this)
+            AppContainer.startYouTubeRotationScheduling()
             AppContainer.launchBackgroundIo {
                 val recoveredMetadataWrites = LocalMediaMetadataRecoveryStore.recoverInterruptedWrites(
                     this@NeriPlayerApplication
@@ -204,9 +209,6 @@ class NeriPlayerApplication : Application(), WorkConfiguration.Provider {
             ManagedDownloadStorage.initialize(this)
 
             YouTubeMusicUiGatewayInitializer.initialize()
-
-            // 长期不开 App 时没有任何前台流程会去续期, 靠这个周期任务把会话保活
-            YouTubeAuthRotationWorker.schedulePeriodicRotation(this)
 
             // 初始化全局下载管理器
             GlobalDownloadManager.initialize(this)

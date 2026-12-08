@@ -22,7 +22,8 @@ Thank you for contributing to NeriPlayer. This document describes the current An
 | Document | Purpose |
 | --- | --- |
 | [README](README_EN.md) | For users and new contributors: scope, key features, feature boundaries, installation and builds, sync, privacy. |
-| [Implementation notes](docs/implementation_EN.md) | Build versions, the 14 owned libraries, entry points and navigation, playback and caching, data sources, downloads and backup. |
+| [Implementation notes](docs/implementation_EN.md) | Build versions, the 15 owned libraries, entry points and navigation, playback and caching, data sources, downloads and backup. |
+| [Architecture quick reference](docs/architecture/README_EN.md) | One page for maintainers and AI agents: where a change goes, checks from fastest to slowest, merge-conflict conventions. Generated [module graph](docs/architecture/module-graph.md). |
 | [Contribution guide](CONTRIBUTING_EN.md) | For developers: module boundaries, extension paths, tests, PR requirements. |
 | [Kotlin helpers](docs/kotlin-helpers_EN.md) | Usage and boundaries of helpers for request generations, units, player reads, and coroutine results. |
 | [Music server API](docs/music-server-api.md) | **Preview feature, not sufficiently tested.** HTTP endpoints, authentication, source identity, and cache contracts (Chinese). |
@@ -71,7 +72,7 @@ Environment notes:
 
 NeriPlayer covers a broad feature surface. Protect these paths first before submitting.
 
-- **Playback**: `PlayerManager`, playback resolution, cache, URL refresh and fallback, long-audio progress memory, BilibiliSponsorBlock skipping, state recovery, loudness normalization, channel balance, high-resolution output, the USB exclusive native path, startup watchdogs, foreground / background health audits.
+- **Playback**: `PlayerManager`, playback resolution, cache, URL refresh and fallback, long-audio progress memory, BilibiliSponsorBlock skipping, state recovery, loudness normalization, channel balance, high-resolution output, the USB exclusive native path, DLNA / UPnP casting, startup watchdogs, foreground / background health audits.
 - **Downloads**: `AudioDownloadManager`, `GlobalDownloadManager`, `DownloadTaskStore`, `DownloadLifecyclePolicies`, `ManagedDownloadStorage`, resume checkpoints, sidecar files, queue recovery, cancellation cleanup, SAF migration.
 - **Sync**: GitHub / WebDAV three-way merge, deletion records, playback stats, missing-field snapshot cleanup, JSON / ProtoBuf / Base64 compatibility, WebDAV concurrency protection.
 - **Local data**: playlist Room transactions, legacy JSON upgrade and atomic fallback, local metadata hydration, config import / export, encrypted auth storage, DataStore settings.
@@ -150,6 +151,44 @@ Security requirements:
 - Config exports exclude login state by default (`includeLoginState=false`).
 - With login state included, the export carries platform authorization and GitHub / WebDAV sync credentials. Never upload it publicly or attach it to tests.
 
+#### Baseline Profile
+
+Release builds ship the baseline / startup profiles in `app/src/release/generated/baselineProfiles/`. ART precompiles cold start and the main-screen hot paths at install time, and R8 uses the startup profile for dex layout.
+
+- The generator and the startup benchmark live in `:baselineprofile` and run against the plugin-derived `nonMinifiedRelease` / `benchmarkRelease` variants.
+  - Both variants use the `.benchmark` application ID and debug signing, so they can sit next to the regular app.
+  - Only these variants contain `BaselineProfileFixtureReceiver`, callable only from `adb shell`, which toggles the first-launch onboarding state.
+- Regenerate and commit the profiles after larger changes to startup, main navigation, or the first screen. This needs an API 33+ emulator or device; set `ANDROID_SERIAL` when more than one is connected:
+  ```bash
+  ANDROID_SERIAL=emulator-5554 ./gradlew :app:generateBaselineProfile
+  ```
+- Compare cold start without precompilation against the profile:
+  ```bash
+  ANDROID_SERIAL=emulator-5554 ./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest
+  ```
+- CI does not run generation or benchmarks; release builds use the committed profiles.
+
+#### In-app updates and delta packages
+
+In-app updates read GitHub Releases only: Release uses `releases/latest`, Nightly uses the newest `nightly-*` prerelease, and CI uses the rolling `ci-build` prerelease.
+
+- Until `ci-build` exists, the CI channel reads the latest successful Android CI run on master whose `neri-apk` artifact has not expired, comparing by commit and then start time. Artifacts need a GitHub login, so the app only links to the run.
+
+- Every release needs `build-metadata.json`. The app compares `build_uuid` and `build_timestamp` to decide whether a build is newer, and picks the APK by ABI.
+- After staging, `manual_release.yml` runs `.github/scripts/apk_delta.py release` against the previous build of the same channel to produce `*.npdelta` files and `delta-manifest.json`.
+  - A Release is diffed against the latest Release; a Nightly is diffed against the previous Nightly, which is pruned afterwards.
+- `publish-ci-channel` in `android_ci.yml` runs only for master pushes that pass every gate. It uploads the new APK and patches first, overwrites the metadata last, then moves the `ci-build` tag and deletes stale files.
+- NPDELTA1 inflates the deflated entries of both APKs, diffs the inflated content with `bsdiff`, and records the compression level that reproduces each entry. The device deflates those entries again at the same level.
+  - Only entries that stock zlib reproduces byte for byte are inflated for diffing; other entries are diffed as raw bytes.
+  - CI replays every patch before uploading it and publishes it only when the result matches the SHA-256 of the target APK.
+- A failed patch build never blocks a release. The app downloads the full APK whenever a patch is missing, was built for another base, or fails verification after patching.
+- To check a patch locally:
+  ```bash
+  python3 -B .github/scripts/apk_delta.py generate --old old.apk --new new.apk --output new.npdelta
+  python3 -B .github/scripts/apk_delta.py apply --old old.apk --patch new.npdelta --output rebuilt.apk
+  ```
+  Without `bsdiff` installed, the script falls back to a copy-only diff. Patches get much larger, so use it only to check the format.
+
 ---
 
 ### Project Layout
@@ -158,7 +197,7 @@ Security requirements:
 
 The [implementation notes](docs/implementation_EN.md#module-layout) hold the complete module map.
 
-- `gradle/owned-modules.txt` registers all 14 owned libraries. Builds, lint, and structure checks read the same registry.
+- `gradle/owned-modules.txt` registers all 15 owned libraries. Builds, lint, and structure checks read the same registry.
 - Coverage is collected only for libraries with Kotlin / Java production sources.
 - `:native` uses independent host tests and four-ABI compilation.
 - Top-level directories express business domains, and remote sources are consolidated in `:platform`.
@@ -193,12 +232,14 @@ Library responsibilities:
   - Transport and calculation packages have separate dependency allowlists.
   - Local repository adapters live in `:local`.
   - Deletion records and mutation versions commit atomically.
-- **Listen Together**: `:listentogether` owns protocol, transport, identity rules, and client sessions.
+- **Listen Together**: `:listentogether` owns the cloud room protocol, transport, identity rules, and client sessions.
   - Protocol code uses only models, serialization, and the standard library.
   - Host interfaces provide playback, resources, and Android services.
+- **LAN Listen Together**: `:ltwlan` owns room discovery, audio sharing, and BeatSync scheduling.
 - **App and tooling**: `:app` owns Android entry points, Compose screens, and dependency assembly.
-  - KSP tools, the upstream lyrics submodule, `build-logic`, and the Listen Together server are outside the 14-library count.
+  - KSP tools, the upstream lyrics submodule, `build-logic`, and the Listen Together server are outside the 15-library count.
   - The vendored Miuix source and docs tree is outside the app build.
+  - `:baselineprofile`, the test module for Baseline Profile generation and startup benchmarks, is outside the count as well.
 
 Dependency rules:
 
@@ -297,7 +338,10 @@ Package-level calculation domains are isolated by the compiled-bytecode gate.
 
 **`app/src/main/java/moe/ouom/neriplayer/ui/onboarding/`**
 
-- First-run onboarding: language, platform accounts, permission guidance, playback controls, GitHub sync, and personalization.
+- First-run onboarding, in order: language, UI style, a motion preset recommended for the device, terms and privacy, platform accounts, playback-source fallback, permission guidance, playback controls, lyrics, personalization, GitHub / WebDAV sync, and a feature guide.
+- Platform account and sync sessions are created only after the terms are accepted; sign-in state is not read before that.
+- The live previews in the playback-controls and lyrics steps reuse the real `AppNowPlayingOverlay`, `NowPlayingScreen`, and `LyricsScreen`. `StartupPreviewPlaybackSource` plays an in-memory demo song and never touches the real player, queue, history, or audio focus.
+- The Now Playing and lyrics screens read and drive playback through `LocalNowPlayingPlaybackSource`; the default implementation forwards to `PlayerManager`. Add new playback reads or actions for these screens to that interface instead of calling `PlayerManager` from the screen. Entry points that change real data (queue, sleep timer, volume, add to playlist, comments, more options, lyric sharing) are gated by `secondaryActionsEnabled`.
 
 **`modules/platform/src/main/java/moe/ouom/neriplayer/platform/`**
 
@@ -340,9 +384,9 @@ Package-level calculation domains are isolated by the compiled-bytecode gate.
 
 **Runtime and audio processing in `:playback:logic`**
 
-- PCM channel balance, loudness normalization, and audio visualization live in `audio/processing` and `audio/reactive`.
+- PCM channel balance, loudness normalization, and audio visualization live in `audio/processing` and `audio/reactive`. `audio/processing` depends only on `media3.common`; the per-track loudness cache, ReplayGain / R128 tag reading, and the `AudioSink` wrapper that reads the tags live in `audio/loudness` of `:playback:runtime`. The cache stores measurements keyed by stable track identity plus the actual playing source, not gains, so old entries follow later changes to the boost limit or source offsets.
 - `runtime/stats`, `runtime/progress`, `runtime/transport`, and `runtime/quality` handle stat collection, playback progress, transport, and quality control. The host provides side effects through the matching Ports.
-- Playback commands and queue advancement live in `playback/PlayerManagerPlaybackExtensions.kt`.
+- Playback commands and song startup live in `playback/start/PlaybackStartCommands.kt` and `playback/start/SongPlaybackStart.kt`. Transport and queue advancement live in `playback/PlaybackTransport.kt` and `playback/PlaybackQueueNavigation.kt`.
 
 **Queue state (`queue/state` and `queue/policy` in `:playback:logic`)**
 
@@ -391,7 +435,7 @@ Package-level calculation domains are isolated by the compiled-bytecode gate.
 
 **Playback startup, fallback, and compatibility**
 
-- `watchdog/PlayerManagerStartupWatchdogExtensions.kt` and `lifecycle/PlayerManagerLifecycleExtensions.kt`: startup watchdog, foreground / background health audit, failure recovery, and USB exclusive fallback.
+- `lifecycle/PlayerInitialization.kt` handles initialization and rollback; `watchdog/PlaybackStartupWatchdog.kt`, `watchdog/PlaybackRuntimeWatchdog.kt` and `usb/route/UsbPlaybackRouteOwner.kt` handle the startup watchdog, foreground / background health audit, failure recovery, and USB exclusive route recovery.
 - `resolver/netease/PlayerManagerNeteaseAutoSourceSwitch.kt`: switches to Bilibili playback fallback when a NetEase track is restricted, has no playable result, or returns only a preview.
 - YouTube Music playback compatibility:
   - `YouTubeGoogleVideoRangeSupport.kt` lives in `platform/youtube/api/transport/range/` of `:platform`.
@@ -408,6 +452,10 @@ Package-level calculation domains are isolated by the compiled-bytecode gate.
 - Split into `device/`, `path/`, `session/`, `sink/`, `system/`, and `transport/` for sessions, the native bridge, runtime snapshots, and recovery control.
 - Supports **UAC1.0** and compatible **UAC2.0 Type I PCM** devices.
 - Covers 32-bit PCM, software PCM-float conversion, UAC2 explicit feedback, coordinated AudioSink reconfiguration, dynamic transfer scaling, and backpressure stall recovery.
+
+**DLNA / UPnP casting (`dlna/`)**
+
+- Split into `protocol/`, `server/`, `audio/`, and `session/` for SSDP discovery, SOAP / GENA control, the LAN HTTP Range media server, staged audio / embedded-tag preparation, and `PlayerManager` bridging. Shared contracts live in `playback/dlna` of `:model`, and the output sheet lives in `ui/screen/nowplaying/dlna/` of app.
 
 **`modules/download/runtime/src/main/java/moe/ouom/neriplayer/core/download/`**
 
@@ -590,6 +638,12 @@ Package-level calculation domains are isolated by the compiled-bytecode gate.
   - It is unrelated to third-party platform playback history.
 - BilibiliSponsorBlock is off by default. It sends only a SHA-256 prefix of the current BV ID and skips locally.
 - BilibiliSponsorBlock stays off during Listen Together, and its public results are not written to sync or room state.
+- Listening history sync (`core/player/report`):
+  - NetEase and Bilibili each have a switch, off by default, shown on the accounts page rather than playback settings.
+  - It only observes `currentSongFlow`, `isPlayingFlow`, and `playbackPositionFlow`; do not add report calls inside the playback core.
+  - NetEase uploads desktop-client NCBL logs (`_plv` / `_pld`, Zstandard frame) named after the phone (`Settings.Global.DEVICE_NAME`, or maker + model when unset), with a device ID derived from the login and that name, so one account on two phones shows two devices and renaming the phone starts a new one. A test-account run on 2026-12-05 showed the old eapi weblog (`os=osx`, random device ID) listed as an unknown device in the full listening device history and missing from the weekly ranking, and the web weapi weblog listed as web and also missing from the weekly ranking, so do not switch back to either (#858).
+  - Bilibili heartbeats use the same parameters as PiliPlus and are skipped while the account has history paused.
+  - Failed reports are only logged, never retried, and must not be treated as an expired login.
 - 32-bit high-resolution system output keeps the high-precision pipeline of regular system output and bypasses loudness normalization, channel balance, audio visualization, and in-app speed. When changing it, check the settings copy and tests together.
 - Local scans first return quick metadata, then a background task fills in title, artist, album, and cover. The first scan result is not the final form.
 
@@ -605,6 +659,12 @@ Package-level calculation domains are isolated by the compiled-bytecode gate.
 - Volume follows regular media volume (`STREAM_MUSIC`), not MediaSession remote volume. The background anchor cannot set an output device, and Android 12+ then switches the media volume device to the speaker.
 - USB attach response is a separate setting. When off, both the Activity alias and the playback-service broadcast entry skip `USB_DEVICE_ATTACHED`.
 - When a foreground / background USB runtime report returns `native_refresh_deferred`, the player retries with a bounded delay. Other invalid reports stay fail-closed.
+
+#### DLNA / UPnP casting
+
+- Needs a UPnP `AVTransport:1` renderer on the same LAN, the foreground service, `WifiLock` / `MulticastLock` / `WakeLock`, and connectivity callbacks.
+- Online streams are resolved and staged locally first, exposing only randomized one-time HTTP paths to private-LAN clients without forwarding platform cookies or signed URL tokens.
+- Remote volume is read from the renderer on connect and changed only on explicit user input; switching back to local stops the remote renderer and resumes from the current position.
 
 #### Listen Together
 
@@ -652,7 +712,7 @@ Use this for cover, lyrics, and track info completion.
 
 #### 4. Modify NetEase playback fallback
 
-1. The entry point is the NetEase URL resolution flow in `core/player/url/PlayerManagerUrlExtensions.kt`.
+1. The entry point is the NetEase URL resolution flow in `core/player/url/resolve/NeteasePlaybackUrls.kt`; the order in which sources are tried is in `SongUrlResolver.kt` next to it.
 2. Matching and scoring live in `core/player/resolver/netease/PlayerManagerNeteaseAutoSourceSwitch.kt`.
 3. The fallback handles only NetEase tracks that are restricted, have no playable result, or return a preview. Do not extend it into cross-platform aggregate search.
 4. When changing the matching strategy, consider title, artist, video part, duration tolerance, and cache key stability together.
@@ -687,8 +747,8 @@ Use this for cover, lyrics, and track info completion.
    - `core/player/usb/transport/`
    - `core/player/usb/session/`
    - `core/player/policy/usb/UsbAudioSinkReconfigurationCoordinator.kt`
-   - `core/player/watchdog/PlayerManagerStartupWatchdogExtensions.kt`
-   - `core/player/lifecycle/PlayerManagerLifecycleExtensions.kt`
+   - `core/player/watchdog/PlaybackStartupWatchdog.kt`
+   - `core/player/audio/route/PlaybackAudioRouteControl.kt` and `core/player/usb/recovery/UsbExclusiveLivenessOwner.kt`
    - related tests
 2. The current implementation covers **UAC1.0** and compatible **UAC2.0 Type I PCM** devices. When extending to more complex UAC2.0 topologies or non-Type-I PCM devices, update the docs, boundaries, diagnostics, and compatibility assumptions together.
 3. Consider together:
@@ -847,7 +907,7 @@ Verification commands:
 #### 15. Modify home-screen widgets, launcher shortcuts, or global feedback
 
 1. The widget entry is `widget/PlaybackWidgetProviders.kt`, and state and color extraction are in `PlaybackWidgetState.kt` and `PlaybackWidgetVisuals.kt`.
-2. RemoteViews layouts have regular and API 31 resources. When changing visuals, clipping, or preview images, check that `layout/`, `layout-v31/`, `xml/`, and `xml-v31/` stay consistent.
+2. RemoteViews layouts have regular and API 31 resources. When changing visuals, clipping, or preview images, check that `layout/`, `layout-v31/`, `xml/`, and `xml-v31/` stay consistent. Gate Android 12 features such as size-mapped RemoteViews, `setViewLayoutWidth/Height`, `setAlpha`, and `setColorStateList` behind `usesResponsivePlaybackWidgetRemoteViews()`, so Honor launchers fall back to a single RemoteViews.
 3. Playback actions end up in `AudioPlayerService`. A new action needs a check of foreground-service start policy, MediaSession state refresh, and feedback when there is no song or it is buffering.
 4. Launcher shortcuts are mapped by `navigation/LauncherShortcuts.kt`. When adding one, update `res/xml/shortcuts.xml`, localized strings, and `LauncherShortcutsTest`.
 5. Global Snackbars go through `AppFeedback` / `ViewSnackbar`. Pages do not each hold a SnackbarHost that cannot show across overlays.
@@ -894,21 +954,25 @@ adb logcat | grep NeriPlayer
 
 Automatic CI:
 
-- Candidate APKs build in parallel with tests, and the Native Release host check runs before packaging.
-- Final publication waits for the JVM, lint, Worker, and emulator jobs, then verifies candidate artifact identity and test reports.
+- Candidate APKs build in parallel with tests. All three Native USB host profiles and DSP checks with and without ASan/UBSan run before packaging.
+- Final publication waits for the JVM, lint, Worker, and emulator jobs, then verifies candidate artifact identity and test reports. Shard zero validates library routes against actual sources under `modules/**/src/androidTest/{java,kotlin}`, then independently discovers all non-manual app and library tests; the union of executed cases must match that inventory exactly. A new instrumented library fails when unregistered or omitted from the lane; `baselineprofile` is a separate performance collection target.
+- Inventory discovery batches the app and all selected library connected tasks into one Gradle invocation with `log=true` and `--no-parallel`, using the same emulator serially. It clears all target reports first and archives them together. Every module must produce a nonempty report; successful discovery removes those reports so they cannot count as executed tests.
+- Separate compatibility jobs execute the legacy WAL frozen fallback case on an API 34 phone and the first-start layout case on an API 35 tablet. Both lanes use `log=false` and require exactly the target case to pass; skipped cases and unmet assumptions fail. Their reports stay outside the regular shard union and receive a separate check in the final aggregate gate.
 
 Manual Release:
 
-- Runs JVM tests, lint, available module-boundary checks, and the Native Release host check against the source actually checked out at `target_ref`.
+- Before decoding signing material and again before publication, formal and Nightly releases require the latest Android CI run for the exact target SHA to have succeeded, including its `Verify and publish APK` aggregate gate in that attempt. PR merge runs, other SHAs, and older successful runs are not accepted.
+- Runs JVM tests, lint, available module-boundary checks, all three USB host profiles, and DSP checks with and without ASan/UBSan against the checked-out source. Native checks run directly rather than depending on another workflow's path filters.
 - Verification reports are named after the target commit SHA.
 - `test_release` defaults to `true` and produces an unsigned test APK and a draft pre-release.
 - With `test_release` set to `false`, it builds a signed APK and publishes formally.
-- The full main CI emulator, Worker, and CRAP matrix is not included.
-- Historical refs use their matching old or new native test entry. A release is refused when test infrastructure exists but its configuration is missing.
+- The main CI emulator, Worker, and CRAP matrix is reused through the exact SHA's successful run rather than repeated. Unsigned drafts do not require a prior remote CI run.
+- Branches, tags, and SHA inputs are resolved to a full commit SHA. Historical refs use their matching old or new Native test entry. Missing test configuration fails closed when test infrastructure or DSP sources exist; formal releases still require the successful main CI aggregate gate for that SHA.
 
 Extra verification:
 
-- Emulator, sanitizer, and real-DAC verification run according to change risk.
+- Older Android versions such as API 28, other tablet scenarios, and real DACs need additional verification according to change risk. Regular emulator shards use an API 35 phone configuration; the compatibility jobs cover only the two targeted regressions above.
+- The independent Native CI four-ABI Debug build is outside the main CI aggregate dependency graph. Main CI normally packages arm64 Release, while manual/Nightly releases build and verify Release APKs for all four ABIs.
 - Real hardware is not a prerequisite for every release.
 
 #### Pre-submit checks
@@ -963,6 +1027,7 @@ Complete at least the following checks before submitting.
    ```
    - For memory and undefined-behavior checks, use a separate build directory with `-DDSP_TEST_SANITIZER=asan-ubsan`.
    - USB sanitizer profiles do not run DSP tests.
+   - Native CI, candidate APK packaging, and manual/Nightly releases automatically run both DSP checks through `.github/scripts/run_native_host_tests.py`.
 8. For Listen Together Worker changes:
    ```bash
    npm ci --prefix np-submodule/NeriPlayer-LTW
@@ -989,7 +1054,7 @@ This task runs:
 
 Gate rules:
 
-- `source_patterns` in `config/quality/crap-scope.json` covers complete source files, and `method_scopes` covers methods in the original entry points affected by the split.
+- `config/quality/crap-scope/` is split into one JSON file per module and merged in file name order. `source_patterns` covers complete source files, and `method_scopes` covers methods in the original entry points affected by the split.
 - Any in-scope method with CRAP above 9 fails the gate. Out-of-scope methods stay in the full report.
 - Scores approximate path coverage with JaCoCo complexity coverage. They do not measure native code and do not replace a coupling review.
 - Both `:app:check` and Android CI run the gate.
@@ -1005,9 +1070,19 @@ Playback library gates:
 
 Line budgets:
 
-- `OwnedMainSourceLineBudgetTest` requires checked owned main sources and components to stay strictly under 2000 physical lines. Owned `.cpp` / `.h` files under USB `exclusive/` are included. Update the file list in the test when adding components.
-- `LocalManagementLineBudgetTest` applies the same limit to downloads, local data, Library, and related tests. When moving an entry file or splitting a directory, update the required paths and scan scope in the test.
-- Third-party libusb and test files are exempt from this limit.
+- `OwnedMainSourceLineBudgetTest` scans the main sources of app and every module in `gradle/owned-modules.txt` and requires them to stay strictly under 2000 physical lines. Owned `.cpp` / `.h` files under USB `exclusive/` and `dsp/` are included. New files and modules need no registration.
+- `LocalManagementLineBudgetTest` applies the same limit to downloads, local data, Library, and related tests, and picks up every module under `modules/` automatically. When moving an entry file, update the required paths in the test.
+- Third-party libusb and other test files are exempt from this limit.
+
+Function length and allowlists:
+
+- `verifyFunctionLength` counts the code lines (excluding blank and comment-only lines) of every Kotlin function in app and owned library main sources. Regular functions may have 120 lines and `@Composable` functions 200; limits and exemptions live in `config/quality/function-length.json`.
+- Functions that already exceed the limit are recorded in `config/quality/function-length-baseline/<module>.json` and may only shrink. After shortening or removing one, run `python3 -B tools_pub/quality/function_length.py --update-baseline`; it never adds or raises an entry.
+- Split functions by responsibility, not mechanically to get under the limit.
+- `config/quality/domain-dependencies/` holds the bytecode allowlist, one file per module. Entries without a reason are capped by `config/quality/domain-dependency-budget.json` and may only decrease; explain every new entry in the domain's `reasons`, for example `"reasons": {"java.net.*": "why"}`. After removing entries, run `python3 -B tools_pub/quality/domain_dependency_budget.py --tighten`.
+- The [module graph](docs/architecture/module-graph.md) is generated by `python3 -B tools_pub/quality/module_graph.py --write`. Regenerate it after changing module dependencies or the first paragraph of a module README; `verifyModuleBoundaries` fails when it is stale.
+- Test lookups of non-public members by name (`getDeclaredField`, `declaredMemberProperties`, ...) are capped per module by `config/quality/test-reflection-budget.json` and may only decrease. When a test needs to swap global state, give the class under test a `@VisibleForTesting` hook; the global hosts already have `replaceForTest`. After removing reflection, run `python3 -B tools_pub/quality/reflection_budget.py --tighten`.
+- Changes to `config/quality/` and `tools_pub/quality/` need maintainer approval (see `.github/CODEOWNERS`).
 
 #### Splitting conventions
 
@@ -1062,6 +1137,8 @@ The PR description includes:
 - risks and compatibility impact
 - how it was tested
 - screenshots or recordings for UI changes
+
+Size: keep each pull request to one independently reviewable topic. Above 50 files or 1,000 added lines, CI adds a non-blocking split suggestion to the run summary. Prefer stacked pull requests ordered as contracts and interfaces, then implementation, then mechanical moves, and explain in the description when a change cannot be split.
 
 Do not commit:
 

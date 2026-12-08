@@ -1,7 +1,11 @@
 package moe.ouom.neriplayer.ui.screen.nowplaying
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,12 +49,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import moe.ouom.neriplayer.common.R as CoreCommonR
-import moe.ouom.neriplayer.core.player.PlayerManager
 import moe.ouom.neriplayer.data.model.playback.PlaybackAudioInfo
 import moe.ouom.neriplayer.data.model.playback.PlaybackQualityOption
 import moe.ouom.neriplayer.data.model.lyrics.LyricEntry
 import moe.ouom.neriplayer.ui.component.lyrics.LyricSeekHapticFeedback
 import moe.ouom.neriplayer.ui.component.lyrics.rememberLyricSeekHapticFeedback
+import moe.ouom.neriplayer.ui.component.overlay.ScrollableDialogColumn
 import moe.ouom.neriplayer.ui.component.overlay.DensityScaledAlertDialog as AlertDialog
 import moe.ouom.neriplayer.ui.component.playback.WaveformSlider
 import moe.ouom.neriplayer.ui.component.playback.rememberDelayedPlaybackWaiting
@@ -72,24 +76,9 @@ internal data class NowPlayingProgressInfoSegment(
     val highlighted: Boolean = false
 )
 
+/** null 隐藏信息行，空列表在音轨信息加载期间保留行高。 */
 internal data class NowPlayingProgressInfoPresentation(
-    val segments: List<NowPlayingProgressInfoSegment>,
-    val reserveRowHeight: Boolean
-)
-
-internal fun nowPlayingVisibleProgressInfoSegments(
-    segments: List<NowPlayingProgressInfoSegment>,
-    phoneLandscape: Boolean
-): List<NowPlayingProgressInfoSegment> = if (phoneLandscape) emptyList() else segments
-
-internal fun shouldReserveNowPlayingProgressInfoSpace(
-    showQualitySwitch: Boolean,
-    showAudioCodec: Boolean,
-    showAudioSpec: Boolean,
-    playbackSpeed: Float,
-    phoneLandscape: Boolean
-): Boolean = !phoneLandscape && (
-    showQualitySwitch || showAudioCodec || showAudioSpec || shouldShowPlaybackSpeedBadge(playbackSpeed)
+    val segments: List<NowPlayingProgressInfoSegment>?
 )
 
 internal class NowPlayingProgressOwner(initialPositionMs: Long) {
@@ -216,15 +205,25 @@ internal fun buildNowPlayingProgressInfoPresentation(
     showAudioSpec: Boolean,
     playbackSpeed: Float,
     phoneLandscape: Boolean
+): NowPlayingProgressInfoPresentation = if (phoneLandscape) {
+    // 手机横屏空间紧凑，只保留可开关的音源规格
+    progressInfoPresentation(audioInfo, false, false, showAudioSpec, 1f)
+} else {
+    progressInfoPresentation(audioInfo, showQualitySwitch, showAudioCodec, showAudioSpec, playbackSpeed)
+}
+
+private fun progressInfoPresentation(
+    audioInfo: PlaybackAudioInfo?,
+    showQualitySwitch: Boolean,
+    showAudioCodec: Boolean,
+    showAudioSpec: Boolean,
+    playbackSpeed: Float
 ): NowPlayingProgressInfoPresentation {
-    val segments = buildNowPlayingProgressInfoSegments(
-        audioInfo, showQualitySwitch, showAudioCodec, showAudioSpec, playbackSpeed
-    )
+    val showRow = showQualitySwitch || showAudioCodec || showAudioSpec || shouldShowPlaybackSpeedBadge(playbackSpeed)
     return NowPlayingProgressInfoPresentation(
-        segments = nowPlayingVisibleProgressInfoSegments(segments, phoneLandscape),
-        reserveRowHeight = shouldReserveNowPlayingProgressInfoSpace(
-            showQualitySwitch, showAudioCodec, showAudioSpec, playbackSpeed, phoneLandscape
-        )
+        segments = if (showRow) {
+            buildNowPlayingProgressInfoSegments(audioInfo, showQualitySwitch, showAudioCodec, showAudioSpec, playbackSpeed)
+        } else null
     )
 }
 
@@ -239,9 +238,8 @@ internal fun buildNowPlayingProgressInfoSegments(
     return listOfNotNull(
         progressQualityBadge(audioInfo, showQualitySwitch),
         progressSpeedBadge(playbackSpeed),
-        progressCodecBadge(audioInfo, showAudioCodec),
-        progressSpecBadge(audioInfo, showAudioSpec)
-    )
+        progressCodecBadge(audioInfo, showAudioCodec)
+    ) + progressSpecBadges(audioInfo, showAudioSpec)
 }
 
 private fun progressQualityBadge(info: PlaybackAudioInfo, enabled: Boolean): NowPlayingProgressInfoSegment? =
@@ -257,9 +255,8 @@ private fun progressCodecBadge(info: PlaybackAudioInfo, enabled: Boolean): NowPl
     info.codecLabel?.takeIf { enabled && it.isNotBlank() }
         ?.let(::NowPlayingProgressInfoSegment)
 
-private fun progressSpecBadge(info: PlaybackAudioInfo, enabled: Boolean): NowPlayingProgressInfoSegment? =
-    info.specLabel?.takeIf { enabled && it.isNotBlank() }
-        ?.let(::NowPlayingProgressInfoSegment)
+private fun progressSpecBadges(info: PlaybackAudioInfo, enabled: Boolean): List<NowPlayingProgressInfoSegment> =
+    if (enabled) info.specParts.map(::NowPlayingProgressInfoSegment) else emptyList()
 
 private fun shouldShowPlaybackSpeedBadge(playbackSpeed: Float): Boolean {
     return (playbackSpeed * 100).roundToInt() != 100
@@ -278,7 +275,7 @@ private fun NowPlayingProgressInfoRow(
     val lineHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
     Box(
         // 固定槽高让信息加载和字体回退不再改变封面的可用高度
-        modifier = modifier.height(lineHeight).testTag("nowPlayingProgressInfoRow"),
+        modifier = modifier.height(lineHeight),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -333,7 +330,7 @@ fun NowPlayingQualityOptionsDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            ScrollableDialogColumn {
                 options.forEach { option ->
                     ListItem(
                         headlineContent = { Text(option.label) },
@@ -368,41 +365,7 @@ fun NowPlayingQualityOptionsDialog(
 
 @Composable
 fun VolumeControlSheetContent() {
-    val context = LocalContext.current
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-
-    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
-    var currentVolume by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
-
-    val audioDeviceInfo = rememberAudioDeviceInfo()
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .bottomSheetDragBlocker()
-            .padding(horizontal = 24.dp, vertical = 16.dp)
-            .windowInsetsPadding(WindowInsets.navigationBars),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(audioDeviceInfo.first, style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(16.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Icon(imageVector = audioDeviceInfo.second, contentDescription = audioDeviceInfo.first)
-            Slider(
-                value = currentVolume.toFloat(),
-                onValueChange = {
-                    currentVolume = it.toInt()
-                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, currentVolume, 0)
-                },
-                valueRange = 0f..maxVolume.toFloat(),
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-    }
+    moe.ouom.neriplayer.ui.screen.nowplaying.dlna.DlnaOutputAndVolumeSheetContent()
 }
 
 @Composable
@@ -417,16 +380,15 @@ internal fun NowPlayingProgressSection(
     progressInfoPresentation: NowPlayingProgressInfoPresentation,
     seekEnabled: Boolean,
     activeContentColor: Color,
-    useWideLandscapeLayout: Boolean,
     onPreviewPositionChange: (Long?) -> Unit,
     modifier: Modifier = Modifier,
-    tabletLandscape: Boolean = false,
     progressRowModifier: Modifier = Modifier
 ) {
+    val playbackSource = LocalNowPlayingPlaybackSource.current
     val owner = remember(songKey) {
-        NowPlayingProgressOwner(PlayerManager.playbackPositionFlow.value)
+        NowPlayingProgressOwner(playbackSource.playbackPositionFlow.value)
     }
-    val currentPosition by PlayerManager.playbackPositionFlow.collectAsStateWithLifecycle()
+    val currentPosition by playbackSource.playbackPositionFlow.collectAsStateWithLifecycle()
     val effectivePreviewPositionMs = owner.previewPositionMs(currentPosition)
     val previewOverridePositionMs = owner.previewOverrideMs(currentPosition)
     val latestOnPreviewPositionChange by rememberUpdatedState(onPreviewPositionChange)
@@ -459,17 +421,11 @@ internal fun NowPlayingProgressSection(
             lyricSeekHaptic = lyricSeekHaptic,
             modifier = Modifier.fillMaxWidth().then(progressRowModifier)
         )
-        if (progressInfoPresentation.reserveRowHeight || progressInfoPresentation.segments.isNotEmpty()) {
+        progressInfoPresentation.segments?.let { segments ->
             NowPlayingProgressInfoRow(
-                segments = progressInfoPresentation.segments,
+                segments = segments,
                 highlightedContentColor = activeContentColor,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .offset(y = when {
-                        tabletLandscape -> (-1).dp
-                        useWideLandscapeLayout -> (-5).dp
-                        else -> (-6).dp
-                    })
+                modifier = Modifier.fillMaxWidth().testTag("nowPlayingProgressInfoRow")
             )
         }
     }
@@ -491,16 +447,7 @@ private fun NowPlayingProgressRow(
     lyricSeekHaptic: LyricSeekHapticFeedback,
     modifier: Modifier
 ) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = formatDuration(effectivePreviewPositionMs),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    val slider: @Composable (Modifier) -> Unit = { sliderModifier ->
         NowPlayingSeekSlider(
             owner = owner,
             currentPosition = currentPosition,
@@ -514,15 +461,74 @@ private fun NowPlayingProgressRow(
             seekEnabled = seekEnabled,
             activeContentColor = activeContentColor,
             lyricSeekHaptic = lyricSeekHaptic,
-            modifier = Modifier.weight(1f)
+            modifier = sliderModifier
         )
+    }
+    if (NeriDesign.isClean) {
+        CleanNowPlayingProgressRow(effectivePreviewPositionMs, durationMs, owner.isDragging, modifier, slider)
+    } else {
+        MaterialNowPlayingProgressRow(effectivePreviewPositionMs, durationMs, modifier, slider)
+    }
+}
+
+/** Clean: 进度条占满整行, 时间收到下方两端, 拖动时已播放时间跟随强调 */
+@Composable
+private fun CleanNowPlayingProgressRow(
+    positionMs: Long,
+    durationMs: Long,
+    dragging: Boolean,
+    modifier: Modifier,
+    slider: @Composable (Modifier) -> Unit
+) {
+    Column(modifier = modifier) {
+        slider(Modifier.fillMaxWidth().height(CleanProgressTouchHeight))
+        Row(
+            modifier = Modifier.fillMaxWidth().offset(y = (-6).dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            val timeStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+            Text(
+                text = formatDuration(positionMs),
+                style = timeStyle,
+                color = if (dragging) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "-" + formatDuration((durationMs - positionMs).coerceAtLeast(0L)),
+                style = timeStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun MaterialNowPlayingProgressRow(
+    positionMs: Long,
+    durationMs: Long,
+    modifier: Modifier,
+    slider: @Composable (Modifier) -> Unit
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val timeStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+        Text(
+            text = formatDuration(positionMs),
+            style = timeStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        slider(Modifier.weight(1f))
         Text(
             text = formatDuration(durationMs),
-            style = MaterialTheme.typography.bodySmall,
+            style = timeStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
+
+private val CleanProgressTouchHeight = 32.dp
 
 internal fun nowPlayingProgressFraction(positionMs: Long, durationMs: Long): Float =
     if (durationMs > 0) positionMs.toFloat() / durationMs else 0f
@@ -532,18 +538,19 @@ private fun rememberNowPlayingSeekActions(
     owner: NowPlayingProgressOwner,
     lyricSeekHaptic: LyricSeekHapticFeedback
 ): NowPlayingSeekActionOwner {
-    return bindNowPlayingSeekActions(owner, lyricSeekHaptic, LocalContext.current)
+    return bindNowPlayingSeekActions(owner, lyricSeekHaptic, LocalContext.current, LocalNowPlayingPlaybackSource.current)
 }
 
 private fun bindNowPlayingSeekActions(
     owner: NowPlayingProgressOwner,
     lyricSeekHaptic: LyricSeekHapticFeedback,
-    context: Context
+    context: Context,
+    playbackSource: NowPlayingPlaybackSource
 ): NowPlayingSeekActionOwner = owner.bindSeekActions(
     lyricSeekHaptic::onSeekStart,
     lyricSeekHaptic::onSeekMove,
     lyricSeekHaptic::onSeekEnd,
-    { PlayerManager.seekTo(it) },
+    { playbackSource.seekTo(it) },
     context::performHapticFeedback
 )
 

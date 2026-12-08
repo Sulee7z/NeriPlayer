@@ -4,7 +4,6 @@ import moe.ouom.neriplayer.data.identity.sameIdentityAs
 
 import android.content.Context
 import android.net.Uri
-import moe.ouom.neriplayer.core.download.ManagedDownloadStorage
 import moe.ouom.neriplayer.data.model.download.ManagedDownloadRestorableMetadata
 import moe.ouom.neriplayer.core.download.storage.root.ManagedDownloadRootUnavailableException
 import moe.ouom.neriplayer.core.player.PlayerManager
@@ -20,6 +19,7 @@ import moe.ouom.neriplayer.data.model.lyrics.LyricsEditorSeed
 import moe.ouom.neriplayer.data.model.lyrics.LyricsEditorSource
 import moe.ouom.neriplayer.ui.util.hasKnownEmptyLocalCover
 import moe.ouom.neriplayer.ui.viewmodel.NowPlayingViewModel
+import moe.ouom.neriplayer.core.download.DownloadedLyricsBundle
 
 internal fun shouldFetchOriginalSongInfo(song: SongItem): Boolean {
     if (song.isLocalSong()) return false
@@ -242,7 +242,7 @@ internal fun resolveManagedEditSongBaseline(
     current: EditSongBaseline,
     metadata: ManagedDownloadRestorableMetadata?,
     coverReference: String?,
-    sidecarLyrics: ManagedDownloadStorage.DownloadedLyricsBundle? = null,
+    sidecarLyrics: DownloadedLyricsBundle? = null,
     retainedOriginals: SongItem? = null
 ): EditSongBaseline {
     val baseline = metadata?.baseline
@@ -279,7 +279,7 @@ private fun managedEditSongCover(
 
 private fun managedOriginalLyric(
     baseline: ManagedDownloadRestorableMetadata.Baseline?,
-    sidecar: ManagedDownloadStorage.DownloadedLyricsBundle?,
+    sidecar: DownloadedLyricsBundle?,
     current: String?,
     retained: String?
 ): String? = restoredManagedLyric(
@@ -288,7 +288,7 @@ private fun managedOriginalLyric(
 
 private fun managedTranslatedLyric(
     baseline: ManagedDownloadRestorableMetadata.Baseline?,
-    sidecar: ManagedDownloadStorage.DownloadedLyricsBundle?,
+    sidecar: DownloadedLyricsBundle?,
     current: String?,
     retained: String?
 ): String? = restoredManagedLyric(
@@ -298,7 +298,7 @@ private fun managedTranslatedLyric(
 
 private fun managedRomanizedLyric(
     baseline: ManagedDownloadRestorableMetadata.Baseline?,
-    sidecar: ManagedDownloadStorage.DownloadedLyricsBundle?,
+    sidecar: DownloadedLyricsBundle?,
     current: String?,
     retained: String?
 ): String? = restoredManagedLyric(
@@ -558,6 +558,16 @@ internal fun resolvePendingLocalCoverReplacementTarget(
     if (!shouldAllowLocalCoverReplacement(pendingSong, context)) return null
     if (!shouldAllowLocalCoverReplacement(currentSong, context)) return null
     return pendingSong
+}
+
+/** 选择器打不开时不会回调结果，需要撤销刚记下的待替换歌曲，避免之后误用 */
+internal fun startEditCoverPicker(
+    song: SongItem,
+    launchPicker: () -> Boolean,
+    setPendingSong: (SongItem?) -> Unit
+) {
+    setPendingSong(song)
+    if (!launchPicker()) setPendingSong(null)
 }
 
 internal fun withVerifiedEditCoverPickerTarget(

@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -89,6 +91,8 @@ import moe.ouom.neriplayer.data.playlist.favorite.FAVORITE_SOURCE_YOUTUBE_ARTIST
 import moe.ouom.neriplayer.platform.youtube.api.transport.stableYouTubeMusicId
 import moe.ouom.neriplayer.ui.theme.background.BlurTransformation
 import moe.ouom.neriplayer.ui.navigation.LocalMiniPlayerHeight
+import moe.ouom.neriplayer.ui.navigation.scrollToTopForReselect
+import moe.ouom.neriplayer.ui.navigation.scrollToTopOnTitleBarTap
 import moe.ouom.neriplayer.ui.haptic.HapticIconButton
 import moe.ouom.neriplayer.ui.haptic.HapticTextButton
 import moe.ouom.neriplayer.ui.haptic.performHapticFeedback
@@ -96,6 +100,7 @@ import moe.ouom.neriplayer.ui.util.rememberSongDisplayCoverUrl
 import moe.ouom.neriplayer.ui.viewmodel.artist.YouTubeMusicCreatorDetailUiState
 import moe.ouom.neriplayer.ui.viewmodel.artist.YouTubeMusicCreatorDetailViewModel
 import moe.ouom.neriplayer.ui.viewmodel.artist.toCreatorPlaylist
+import moe.ouom.neriplayer.platform.youtube.settings.YouTubeContentSettings
 import moe.ouom.neriplayer.ui.viewmodel.artist.toCreatorSongItem
 import moe.ouom.neriplayer.ui.viewmodel.artist.toCreatorSummary
 import moe.ouom.neriplayer.ui.viewmodel.artist.youtubeMusicCreatorSectionKey
@@ -111,7 +116,7 @@ internal fun shouldShowYouTubeMusicCreatorSectionMore(
     section: YouTubeMusicCreatorSection
 ): Boolean {
     return section.moreEndpoint != null && section.items.any { item ->
-        item.videoId.isNotBlank()
+        item.videoId.isNotBlank() || item.browseId.isNotBlank()
     }
 }
 
@@ -204,7 +209,9 @@ fun YouTubeMusicCreatorDetailScreen(
     }
     val sectionStateHolder = rememberSaveableStateHolder()
 
-    LaunchedEffect(creator.browseId) {
+    val preferences by YouTubeContentSettings.preferences.collectAsStateWithLifecycle()
+    val catalogKey = preferences.catalogKey(YouTubeContentSettings.systemLocale())
+    LaunchedEffect(creator.browseId, catalogKey) {
         viewModel.start(creator)
     }
     LaunchedEffect(viewModel, onSongClick) {
@@ -232,6 +239,7 @@ fun YouTubeMusicCreatorDetailScreen(
                         )
                     }
                 },
+                modifier = Modifier.scrollToTopOnTitleBarTap { listState.scrollToTopForReselect() },
                 windowInsets = WindowInsets.statusBars,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent
@@ -282,7 +290,7 @@ internal fun YouTubeMusicCreatorDetailContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)),
         contentAlignment = Alignment.TopCenter
     ) {
         when {

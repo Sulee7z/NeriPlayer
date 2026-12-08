@@ -1,9 +1,12 @@
 package moe.ouom.neriplayer.ui.screen.nowplaying.lyrics
 
 import kotlinx.coroutines.CancellationException
+import moe.ouom.neriplayer.core.player.metadata.peekResolvedServerLyricSource
 import moe.ouom.neriplayer.core.player.metadata.resolveLyricTextForPlayback
 import moe.ouom.neriplayer.data.local.media.isLocalSong
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.data.model.server.isServerSong
+import moe.ouom.neriplayer.data.model.settings.lyrics.LyricSourcePreference
 import moe.ouom.neriplayer.platform.youtube.api.transport.extractYouTubeMusicVideoId
 import moe.ouom.neriplayer.data.model.lyrics.LyricEntry
 import moe.ouom.neriplayer.ui.component.lyrics.buildPhoneticLyricEntries
@@ -57,7 +60,7 @@ internal suspend fun resolveBackgroundOriginal(
 ): List<LyricEntry> {
     val song = inputs.song
     song.confirmedLyricFor(ManagedLyricVariant.ORIGINAL)?.let { return parseAvailableLyric(it) }
-    if (song?.isLocalSong() == true) return resolveLocalOriginal(inputs, raw)
+    if (song?.isLocalSong() == true && !isLanSessionSong(song)) return resolveLocalOriginal(inputs, raw)
     return resolveRemoteOriginal(inputs, raw, sources)
 }
 
@@ -127,6 +130,10 @@ private suspend fun preferOnlineWordTimedOriginal(
     sources: NowPlayingLyricsSources
 ): List<LyricEntry> = sources.onlineOriginal(song).takeIf { it.hasWordTimedEntries() } ?: parsed
 
+/** LAN 会话歌的歌词来自主控共享的 presentation（经 PlayerManager 钩子），不走本机边车/内嵌解析。 */
+private fun isLanSessionSong(song: SongItem?): Boolean =
+    song?.sourceStableKey?.startsWith("lan-session:") == true
+
 internal fun shouldDelayNowPlayingOnlineLyrics(inputs: NowPlayingLyricsBackgroundInputs): Boolean {
     return shouldWaitForPlaybackMediaUrl(inputs.currentMediaUrl) &&
         isYouTubeMusicMediaUri(inputs.song?.mediaUri)
@@ -171,7 +178,7 @@ private suspend fun readOnlineTranslationUnlessLocal(
     sources: NowPlayingLyricsSources
 ): List<LyricEntry> {
     val song = inputs.song ?: return emptyList()
-    if (song.isLocalSong()) return emptyList()
+    if (song.isLocalSong() && !isLanSessionSong(song)) return emptyList()
     return sources.onlineTranslated(song)
 }
 
@@ -218,15 +225,34 @@ private suspend fun readOnlinePhoneticUnlessLocal(
     song: SongItem?,
     sources: NowPlayingLyricsSources
 ): List<LyricEntry> {
-    if (song == null || song.isLocalSong()) return emptyList()
+    if (song == null || (song.isLocalSong() && !isLanSessionSong(song))) return emptyList()
     return sources.onlineRomanized(song)
+}
+
+private fun hasReusableBackgroundRawOriginal(rawOriginal: String?): Boolean {
+    if (rawOriginal == null || rawOriginal.isBlank()) return false
+    return !shouldBypassCollapsedStoredLyric(rawOriginal)
+}
+
+internal fun resolveBackgroundServerLyricSource(
+    inputs: NowPlayingLyricsBackgroundInputs,
+    raw: NowPlayingBackgroundRawLyrics,
+    original: List<LyricEntry>,
+    peekSource: (SongItem, Boolean) -> LyricSourcePreference? = ::peekResolvedServerLyricSource
+): LyricSourcePreference? {
+    val song = inputs.song
+    if (song == null || !song.isServerSong() || original.isEmpty()) return null
+    if (song.confirmedLyricFor(ManagedLyricVariant.ORIGINAL) != null) return null
+    if (hasReusableBackgroundRawOriginal(raw.original)) return null
+    return peekSource(song, inputs.preferWordTimedLyrics)
 }
 
 internal fun buildBackgroundLyricsState(
     raw: NowPlayingBackgroundRawLyrics,
     original: List<LyricEntry>,
     translated: List<LyricEntry>,
-    phonetic: List<LyricEntry>
+    phonetic: List<LyricEntry>,
+    preferredSource: LyricSourcePreference? = null
 ): LoadedLyricsState = LoadedLyricsState(
     rawLyrics = raw.original.takeUnless(::shouldBypassCollapsedStoredLyric),
     rawTranslatedLyrics = raw.translated.takeUnless(::shouldBypassCollapsedStoredLyric),
@@ -236,7 +262,8 @@ internal fun buildBackgroundLyricsState(
     phoneticLyrics = phonetic,
     plainLyrics = original.flattenWordTimedEntries(),
     plainTranslatedLyrics = translated.flattenWordTimedEntries(),
-    embeddedPhoneticLyrics = buildPhoneticLyricEntries(raw.original, original)
+    embeddedPhoneticLyrics = buildPhoneticLyricEntries(raw.original, original),
+    preferredSource = preferredSource
 )
 
 internal fun LoadedLyricsState.hasDisplayableContent(): Boolean =

@@ -1,15 +1,16 @@
 package moe.ouom.neriplayer.ui.playback.visual
 
-import android.os.Build
 import moe.ouom.neriplayer.data.identity.playbackVisualKey
-import moe.ouom.neriplayer.data.identity.sameIdentityAs
 
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.ui.screen.playlist.indexOfPlayingSong
 import moe.ouom.neriplayer.util.media.isRemoteImageSource
 
-/** 封面模糊是 Coil + RenderScript 位图模糊（support mode），不依赖 Android 12 的 RenderEffect */
-internal fun isNowPlayingCoverBlurSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
-    sdkInt >= Build.VERSION_CODES.P
+/**
+ * 封面模糊是 Coil + 框架 RenderScript 位图模糊，不依赖 Android 12 的 RenderEffect，minSdk 28 起都可用；
+ * 保留这一处可用性开关，模糊实现将来不可用时只改这里。
+ */
+internal fun isNowPlayingCoverBlurSupported(): Boolean = true
 
 internal fun hasNowPlayingCoverBlur(
     blurAvailable: Boolean,
@@ -39,7 +40,7 @@ internal fun nowPlayingBlurNeighborSongs(
     coverUrl: String?
 ): List<SongItem> {
     if (currentSong == null || !isRemoteImageSource(coverUrl)) return emptyList()
-    val currentIndex = queue.indexOfFirst { it.sameIdentityAs(currentSong) }
+    val currentIndex = indexOfPlayingSong(queue, currentSong)
     if (currentIndex < 0) return emptyList()
     return listOfNotNull(
         queue.getOrNull(currentIndex - 1),

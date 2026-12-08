@@ -6,20 +6,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Radar
-import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,10 +20,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -50,13 +39,11 @@ import moe.ouom.neriplayer.data.settings.generated.AutoSettingsMetadata
 import moe.ouom.neriplayer.data.settings.generated.AutoSettingsRepository
 import moe.ouom.neriplayer.data.settings.lyrics.normalizeLyricFontScale
 import moe.ouom.neriplayer.ui.screen.tab.settings.component.LazyAnimatedVisibility
-import moe.ouom.neriplayer.ui.screen.tab.settings.component.settingsItemClickable
 import moe.ouom.neriplayer.ui.screen.tab.settings.miuix.MiuixSettingsSlider
 import moe.ouom.neriplayer.ui.screen.tab.settings.miuix.MiuixSettingsSwitch
 import moe.ouom.neriplayer.ui.screen.tab.settings.miuix.MiuixSettingsTextButton
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.MiuixSettingsSectionCard
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.MiuixSettingsSectionIntro
-import moe.ouom.neriplayer.ui.screen.tab.settings.page.settingsHighlightTarget
 import moe.ouom.neriplayer.ui.screen.tab.settings.playback.PlaybackControlLayoutSettings
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
@@ -115,119 +102,6 @@ internal fun SettingsPersonalizationStartCard(
         )
     }
 }
-
-@Composable
-internal fun SettingsPersonalizationHomeCard(
-    internationalEnabled: Boolean,
-    homeTrendingLabelRes: Int,
-    homeRadarLabelRes: Int,
-    homeRecommendedLabelRes: Int,
-    homeTrendingSupportingRes: Int?,
-    homeRadarSupportingRes: Int?,
-    homeRecommendedSupportingRes: Int?,
-    homeStartAvailable: Boolean,
-    showHomeContinueCard: Boolean,
-    onShowHomeContinueCardChange: (Boolean) -> Unit,
-    showHomeTrendingCard: Boolean,
-    onShowHomeTrendingCardChange: (Boolean) -> Unit,
-    showHomeRadarCard: Boolean,
-    onShowHomeRadarCardChange: (Boolean) -> Unit,
-    showHomeRecommendedCard: Boolean,
-    onShowHomeRecommendedCardChange: (Boolean) -> Unit,
-    showHomeBilibiliCard: Boolean,
-    onShowHomeBilibiliCardChange: (Boolean) -> Unit,
-    highlightTargetId: String?,
-    highlightPulse: Int,
-    onHighlightFinished: (() -> Unit)?
-) {
-    PersonalizationCardContainer {
-        MiuixSettingsSectionIntro(
-            title = stringResource(CoreCommonR.string.settings_personalization_home_section),
-            description = stringResource(CoreCommonR.string.settings_personalization_home_section_desc)
-        )
-        SettingsHomeCardSwitch(
-            title = stringResource(CoreCommonR.string.player_continue),
-            icon = Icons.Outlined.History,
-            checked = showHomeContinueCard,
-            onCheckedChange = onShowHomeContinueCardChange,
-            description = null,
-            enabled = true,
-            targetId = "setting:home_card_continue",
-            highlightTargetId = highlightTargetId,
-            highlightPulse = highlightPulse,
-            onHighlightFinished = onHighlightFinished
-        )
-
-        SettingsHomeCardSwitch(
-            title = stringResource(homeTrendingLabelRes),
-            description = optionalStringResource(homeTrendingSupportingRes),
-            icon = Icons.Outlined.Bolt,
-            checked = showHomeTrendingCard,
-            onCheckedChange = onShowHomeTrendingCardChange,
-            enabled = true,
-            targetId = "setting:home_card_trending",
-            highlightTargetId = highlightTargetId,
-            highlightPulse = highlightPulse,
-            onHighlightFinished = onHighlightFinished
-        )
-
-        SettingsHomeCardSwitch(
-            title = stringResource(homeRadarLabelRes),
-            description = optionalStringResource(homeRadarSupportingRes),
-            icon = homeRadarIcon(internationalEnabled),
-            checked = showHomeRadarCard,
-            onCheckedChange = onShowHomeRadarCardChange,
-            enabled = true,
-            targetId = "setting:home_card_radar",
-            highlightTargetId = highlightTargetId,
-            highlightPulse = highlightPulse,
-            onHighlightFinished = onHighlightFinished
-        )
-
-        SettingsHomeCardSwitch(
-            title = stringResource(homeRecommendedLabelRes),
-            description = optionalStringResource(homeRecommendedSupportingRes),
-            icon = Icons.Outlined.Star,
-            checked = showHomeRecommendedCard,
-            onCheckedChange = onShowHomeRecommendedCardChange,
-            enabled = true,
-            targetId = "setting:home_card_recommended",
-            highlightTargetId = highlightTargetId,
-            highlightPulse = highlightPulse,
-            onHighlightFinished = onHighlightFinished
-        )
-
-        if (!internationalEnabled) {
-            SettingsHomeCardSwitch(
-                title = stringResource(CoreCommonR.string.settings_home_card_bilibili),
-                description = stringResource(CoreCommonR.string.settings_home_card_bilibili_desc),
-                icon = Icons.Outlined.LiveTv,
-                checked = showHomeBilibiliCard,
-                onCheckedChange = onShowHomeBilibiliCardChange,
-                enabled = true,
-                targetId = "setting:home_card_bilibili",
-                highlightTargetId = highlightTargetId,
-                highlightPulse = highlightPulse,
-                onHighlightFinished = onHighlightFinished
-            )
-        }
-
-        LazyAnimatedVisibility(visible = !homeStartAvailable) {
-            Text(
-                text = stringResource(CoreCommonR.string.settings_home_hidden_notice),
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun optionalStringResource(resId: Int?): String? = resId?.let { stringResource(it) }
-
-private fun homeRadarIcon(internationalEnabled: Boolean): ImageVector =
-    if (internationalEnabled) Icons.Outlined.Explore else Icons.Outlined.Radar
 
 @Composable
 internal fun SettingsPersonalizationPlaybackInfoCard(
@@ -561,7 +435,7 @@ internal fun SettingsPersonalizationBackgroundCard(
 }
 
 @Composable
-private fun PersonalizationCardContainer(content: @Composable () -> Unit) {
+internal fun PersonalizationCardContainer(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().background(Color.Transparent),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -891,66 +765,3 @@ private fun LyricFontScaleSettingsItem(
         onHighlightFinished = onHighlightFinished
     )
 }
-
-@Composable
-private fun SettingsHomeCardSwitch(
-    title: String,
-    icon: ImageVector,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    description: String?,
-    enabled: Boolean,
-    targetId: String,
-    highlightTargetId: String?,
-    highlightPulse: Int,
-    onHighlightFinished: (() -> Unit)?
-) {
-    ListItem(
-        modifier = Modifier
-            .settingsHighlightTarget(
-                targetId = targetId,
-                highlightTargetId = highlightTargetId,
-                highlightPulse = highlightPulse,
-                onHighlightFinished = onHighlightFinished
-            )
-            .homeCardInteractionModifier(enabled, checked, onCheckedChange),
-        leadingContent = {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurface
-            )
-        },
-        headlineContent = { Text(title) },
-        supportingContent = homeCardSupportingContent(description),
-        trailingContent = {
-            MiuixSettingsSwitch(
-                checked = checked,
-                enabled = enabled,
-                onCheckedChange = onCheckedChange
-            )
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    )
-}
-
-private fun Modifier.homeCardInteractionModifier(
-    enabled: Boolean,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-): Modifier = if (enabled) {
-    settingsItemClickable { onCheckedChange(!checked) }
-} else {
-    alpha(0.5f)
-}
-
-private fun homeCardSupportingContent(description: String?): (@Composable () -> Unit)? =
-    description?.let { text ->
-        {
-            Text(
-                text = text,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }

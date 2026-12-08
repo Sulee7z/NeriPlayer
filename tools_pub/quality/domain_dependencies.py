@@ -10,15 +10,26 @@ import subprocess
 import sys
 import zipfile
 
+from quality_config import load_list
+
 
 CLASS_OWNER = re.compile(r"^\s*this_class:.*//\s+(\S+)$")
 MEMBER = re.compile(r"^\s*#\d+\s+=\s+(Fieldref|Methodref|InterfaceMethodref)\s+.*//\s+(\S+)$")
 EDGE = re.compile(r"^\s+(\S+)\s+->\s+(\S+)\s+.+$")
 
 
+def domain_entries(domain):
+    """Every allowance a domain grants, as the text a reason is keyed by."""
+    entries = [*domain["allowed_classes"], *domain["descriptor_only"]]
+    for owner, members in domain["bridges"].items():
+        entries.append(owner)
+        entries.extend(f"{owner}#{member}" for member in members)
+    return entries + domain.get("excluded_classes", []) + domain.get("excluded_packages", [])
+
+
 def load_domains(path):
-    domains = json.loads(path.read_text())
-    if not isinstance(domains, list) or not domains:
+    domains = load_list(path)
+    if not domains:
         raise ValueError("At least one domain is required")
     names = set()
     for domain in domains:
@@ -26,7 +37,7 @@ def load_domains(path):
             "name", "package", "allowed_classes", "bridges", "descriptor_only"
         }
         if (not isinstance(domain, dict) or not required_fields.issubset(domain)
-                or set(domain) - required_fields - {"excluded_classes", "excluded_packages"}):
+                or set(domain) - required_fields - {"excluded_classes", "excluded_packages", "reasons"}):
             raise ValueError("Invalid domain fields")
         name, package = domain["name"], domain["package"]
         if not isinstance(name, str) or not name or name in names:
@@ -61,6 +72,14 @@ def load_domains(path):
             for owner, members in bridges.items()
         ):
             raise ValueError(f"{name}: invalid bridge members")
+        reasons = domain.get("reasons", {})
+        if not isinstance(reasons, dict) or not all(
+            isinstance(reason, str) and reason.strip() for reason in reasons.values()
+        ):
+            raise ValueError(f"{name}: reasons must map allowlist entries to nonempty text")
+        unknown = set(reasons) - set(domain_entries(domain))
+        if unknown:
+            raise ValueError(f"{name}: reasons for missing entries: {', '.join(sorted(unknown))}")
     protected_packages = {domain["package"] for domain in domains}
     for domain in domains:
         for prefix in domain.get("excluded_packages", []):
@@ -111,7 +130,7 @@ def select_domains(classes, domains):
 
 
 def run_tool(command):
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=120, check=False)
     if result.returncode:
         raise ValueError(f"{Path(command[0]).name} failed: {result.stderr.strip() or result.stdout.strip()}")
     return result.stdout
@@ -197,7 +216,7 @@ def check_descriptor_types(output, selected, edges, members):
 def verify(inputs, domains, jdeps="jdeps", javap="javap"):
     selected = select_domains(compiled_classes(inputs), domains)
     include = "(?:" + "|".join(re.escape(domain["package"]) for domain in domains) + ").*"
-    output = run_tool([jdeps, "-J-Duser.language=en", "-J-Duser.country=US",
+    output = run_tool([jdeps, "-J-Duser.language=en", "-J-Duser.country=US", "-J-Dfile.encoding=UTF-8", "-J-Dsun.stdout.encoding=UTF-8", "-J-Dsun.stderr.encoding=UTF-8",
                        "-verbose:class", "-filter:none", "--multi-release", "base",
                        "-include", include, *map(str, inputs)])
     edges, errors = check_class_dependencies(output, selected)
@@ -205,7 +224,7 @@ def verify(inputs, domains, jdeps="jdeps", javap="javap"):
     members = set()
     for start in range(0, len(names), 100):
         batch = names[start:start + 100]
-        output = run_tool([javap, "-J-Duser.language=en", "-J-Duser.country=US", "-verbose", "-private", "-classpath",
+        output = run_tool([javap, "-J-Duser.language=en", "-J-Duser.country=US", "-J-Dfile.encoding=UTF-8", "-J-Dsun.stdout.encoding=UTF-8", "-J-Dsun.stderr.encoding=UTF-8", "-verbose", "-private", "-classpath",
                            os.pathsep.join(map(str, inputs)), *batch])
         checked, failures = check_bridge_members(output, {name: selected[name] for name in batch})
         errors.extend(check_descriptor_types(output, selected, edges, checked))

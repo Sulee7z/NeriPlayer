@@ -1,5 +1,6 @@
 package moe.ouom.neriplayer.core.di.player
 
+import moe.ouom.neriplayer.core.download.DownloadedSongMetadataSyncOutcome
 import android.content.Context
 import moe.ouom.neriplayer.core.download.GlobalDownloadManager
 import moe.ouom.neriplayer.core.download.ManagedDownloadStorage
@@ -78,14 +79,19 @@ internal fun LocalPlaybackReferenceResolution.toPlayerResolution(): PlayerLocalP
     is LocalPlaybackReferenceResolution.Playable -> PlayerLocalPlaybackResolution.Playable(reference)
     LocalPlaybackReferenceResolution.NotIndexed -> PlayerLocalPlaybackResolution.NotIndexed
     LocalPlaybackReferenceResolution.Missing -> PlayerLocalPlaybackResolution.Missing
-    is LocalPlaybackReferenceResolution.TemporarilyUnavailable -> PlayerLocalPlaybackResolution.TemporarilyUnavailable(evidence.toString())
+    is LocalPlaybackReferenceResolution.TemporarilyUnavailable ->
+        if (evidence is ManagedDownloadReferenceLookup.Result.PermissionLost) {
+            PlayerLocalPlaybackResolution.PermissionLost(evidence.toString())
+        } else {
+            PlayerLocalPlaybackResolution.TemporarilyUnavailable(evidence.toString())
+        }
 }
 
 internal fun PlayerMetadataClearRequest.toDownloadPolicy() = RestorableMetadataClearPolicy(title, artist, cover, lyrics, userLyricOffset)
 
-internal fun GlobalDownloadManager.DownloadedSongMetadataSyncOutcome.toPlayerOutcome(): PlayerDownloadedMetadataSyncOutcome =
+internal fun DownloadedSongMetadataSyncOutcome.toPlayerOutcome(): PlayerDownloadedMetadataSyncOutcome =
     when (this) {
-        GlobalDownloadManager.DownloadedSongMetadataSyncOutcome.SUCCESS -> PlayerDownloadedMetadataSyncOutcome.SUCCESS
-        GlobalDownloadManager.DownloadedSongMetadataSyncOutcome.NOT_DOWNLOADED -> PlayerDownloadedMetadataSyncOutcome.NOT_DOWNLOADED
-        GlobalDownloadManager.DownloadedSongMetadataSyncOutcome.FAILED -> PlayerDownloadedMetadataSyncOutcome.FAILED
+        DownloadedSongMetadataSyncOutcome.SUCCESS -> PlayerDownloadedMetadataSyncOutcome.SUCCESS
+        DownloadedSongMetadataSyncOutcome.NOT_DOWNLOADED -> PlayerDownloadedMetadataSyncOutcome.NOT_DOWNLOADED
+        DownloadedSongMetadataSyncOutcome.FAILED -> PlayerDownloadedMetadataSyncOutcome.FAILED
     }

@@ -1,10 +1,14 @@
 package moe.ouom.neriplayer.ui.dialog
 
+import moe.ouom.neriplayer.core.download.MobileDataDownloadInterruptionRequest
+import moe.ouom.neriplayer.core.download.TrafficRiskDownloadRequest
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.wrapContentWidth
+import moe.ouom.neriplayer.ui.component.overlay.ScrollableDialogColumn
 import moe.ouom.neriplayer.ui.component.overlay.DensityScaledAlertDialog as AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,7 +20,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import moe.ouom.neriplayer.common.R as CoreCommonR
-import moe.ouom.neriplayer.core.download.GlobalDownloadManager
 import moe.ouom.neriplayer.data.local.media.displayName
 import moe.ouom.neriplayer.data.model.traffic.TrafficNetworkType
 import moe.ouom.neriplayer.ui.haptic.HapticTextButton
@@ -29,7 +32,7 @@ internal fun trafficRiskNetworkLabelResource(networkType: TrafficNetworkType): I
 }
 
 internal fun formatTrafficRiskDownloadMessage(
-    request: GlobalDownloadManager.TrafficRiskDownloadRequest,
+    request: TrafficRiskDownloadRequest,
     networkLabel: String,
     singleMessage: (networkLabel: String, songName: String) -> String,
     batchMessage: (songCount: Int, networkLabel: String) -> String
@@ -41,7 +44,7 @@ internal fun formatTrafficRiskDownloadMessage(
 
 @Composable
 private fun trafficRiskDownloadMessage(
-    request: GlobalDownloadManager.TrafficRiskDownloadRequest,
+    request: TrafficRiskDownloadRequest,
     networkLabel: String
 ): String {
     val resources = LocalResources.current
@@ -61,7 +64,7 @@ private fun trafficRiskDownloadMessage(
 
 @Composable
 internal fun TrafficRiskDownloadDialog(
-    request: GlobalDownloadManager.TrafficRiskDownloadRequest,
+    request: TrafficRiskDownloadRequest,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -86,8 +89,9 @@ internal fun TrafficRiskDownloadDialog(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun MobileDataDownloadInterruptionDialog(
-    request: GlobalDownloadManager.MobileDataDownloadInterruptionRequest,
+    request: MobileDataDownloadInterruptionRequest,
     onContinue: () -> Unit,
     onWaitWifi: () -> Unit,
     onCancelAll: () -> Unit
@@ -100,7 +104,7 @@ internal fun MobileDataDownloadInterruptionDialog(
         confirmButton = {},
         dismissButton = {},
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ScrollableDialogColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     pluralStringResource(
                         AppR.plurals.mobile_data_download_interruption_message,
@@ -109,9 +113,10 @@ internal fun MobileDataDownloadInterruptionDialog(
                         request.taskCount
                     )
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     HapticTextButton(onClick = onWaitWifi) {
                         Text(stringResource(CoreCommonR.string.mobile_data_download_wait_wifi))
@@ -138,6 +143,7 @@ internal fun MobileDataDownloadInterruptionDialog(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun UsbExclusiveBackgroundPermissionDialog(
     batteryOptimizationAllowed: Boolean,
     onRequestBatteryOptimization: () -> Unit,
@@ -153,7 +159,7 @@ internal fun UsbExclusiveBackgroundPermissionDialog(
         confirmButton = {},
         dismissButton = {},
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ScrollableDialogColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(CoreCommonR.string.settings_usb_exclusive_background_permission_desc))
                 if (!batteryOptimizationAllowed) {
                     HapticTextButton(
@@ -169,9 +175,10 @@ internal fun UsbExclusiveBackgroundPermissionDialog(
                 ) {
                     Text(stringResource(CoreCommonR.string.settings_usb_exclusive_background_permission_app_settings))
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     HapticTextButton(onClick = onNeverShowAgain) {
                         Text(stringResource(CoreCommonR.string.settings_usb_exclusive_background_permission_never))

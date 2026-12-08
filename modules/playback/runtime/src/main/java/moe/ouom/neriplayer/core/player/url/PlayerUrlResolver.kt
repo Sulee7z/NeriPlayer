@@ -1,6 +1,7 @@
 package moe.ouom.neriplayer.core.player.url
 
 import moe.ouom.neriplayer.common.R as CoreCommonR
+import moe.ouom.neriplayer.common.logging.playbackLogReference
 import moe.ouom.neriplayer.data.model.youtube.playback.YouTubePlayableAudio
 import moe.ouom.neriplayer.data.model.playback.PlaybackAudioInfo
 import moe.ouom.neriplayer.data.model.playback.PlaybackAudioSource
@@ -9,6 +10,7 @@ import moe.ouom.neriplayer.data.model.playback.SongUrlResult
 import moe.ouom.neriplayer.data.model.playback.deriveCodecLabel
 import moe.ouom.neriplayer.data.model.playback.estimateBitrateKbps
 import moe.ouom.neriplayer.core.player.policy.audio.inferYouTubeQualityKeyFromBitrate
+import moe.ouom.neriplayer.core.player.runtime.source.SongUrlFailureKind
 import moe.ouom.neriplayer.data.model.bilibili.playback.BiliAudioStreamInfo
 import moe.ouom.neriplayer.platform.netease.api.playback.parser.NeteasePlaybackResponseParser
 import java.net.URLDecoder
@@ -26,6 +28,20 @@ internal val NETEASE_QUALITY_FALLBACK_ORDER = listOf(
     "higher",
     "standard"
 )
+
+internal fun sanitizeNeteasePlaybackLogSummary(
+    songId: Long,
+    requestedLevel: String,
+    parsed: NeteasePlaybackResponseParser.PlaybackResult
+): String = when (parsed) {
+    is NeteasePlaybackResponseParser.PlaybackResult.Success ->
+        "id=$songId, level=$requestedLevel, resolvedLevel=${parsed.level}, type=${parsed.type}, " +
+            "bitrateKbps=${parsed.bitrateKbps}, notice=${parsed.notice}, url=${playbackLogReference(parsed.url)}"
+    NeteasePlaybackResponseParser.PlaybackResult.RequiresLogin ->
+        "id=$songId, level=$requestedLevel, result=RequiresLogin"
+    is NeteasePlaybackResponseParser.PlaybackResult.Failure ->
+        "id=$songId, level=$requestedLevel, result=Failure(${parsed.reason})"
+}
 
 internal fun qualityLabelForNetease(key: String, getLocalizedString: (Int) -> String): String = when (key) {
     "standard" -> getLocalizedString(CoreCommonR.string.quality_standard)
@@ -299,6 +315,19 @@ internal fun shouldRetryNeteaseWithLowerQuality(
 ): Boolean {
     return reason == NeteasePlaybackResponseParser.FailureReason.NO_PERMISSION ||
         reason == NeteasePlaybackResponseParser.FailureReason.NO_PLAY_URL
+}
+
+/**
+ * 音质级联和换源都走完后，按服务端最后一次应答给失败分类：无版权（data.code=404、付费、不可试听）重试也拿不到；
+ * 应答了却没给地址可能是风控；其余（非 200 应答、解析不了）按瞬时失败处理
+ */
+internal fun neteaseFailureKind(
+    reason: NeteasePlaybackResponseParser.FailureReason?
+): SongUrlFailureKind = when (reason) {
+    NeteasePlaybackResponseParser.FailureReason.NO_PERMISSION -> SongUrlFailureKind.DEFINITIVE
+    NeteasePlaybackResponseParser.FailureReason.NO_PLAY_URL -> SongUrlFailureKind.UNCONFIRMED
+    NeteasePlaybackResponseParser.FailureReason.UNKNOWN,
+    null -> SongUrlFailureKind.TRANSIENT
 }
 
 internal fun shouldRetryNeteaseWithLowerQualityAfterLogin(

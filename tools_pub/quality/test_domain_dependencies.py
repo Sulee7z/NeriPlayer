@@ -62,6 +62,10 @@ class DomainDependenciesTest(unittest.TestCase):
         self.assertEqual(2, report["domains"]["calculation"])
         self.assertEqual(1, report["bridge_references"])
 
+    def test_unicode_constants_are_decoded_consistently(self):
+        self.compile('public String label() { return "\\u4e2d\\u6587"; }')
+        self.assertEqual([], self.check()["errors"])
+
     def test_rejects_fully_qualified_runtime_call(self):
         self.compile("public String load() { return sample.runtime.PlayerManager.read(); }")
         self.assertTrue(any("forbidden class sample.runtime.PlayerManager" in x for x in self.check()["errors"]))
@@ -176,7 +180,7 @@ class DomainDependenciesTest(unittest.TestCase):
                     load_domains(self.config)
 
     def test_local_bili_host_is_outside_protected_platform_repositories(self):
-        config = Path(__file__).resolve().parents[2] / "config/quality/domain-dependencies.json"
+        config = Path(__file__).resolve().parents[2] / "config/quality/domain-dependencies"
         domain = next(domain for domain in load_domains(config) if domain["name"] == "platform-bilibili-repository")
         host = "moe.ouom.neriplayer.data.local.platform.bilibili.BiliVideoSkipRepositoryProvider"
         repository = "moe.ouom.neriplayer.platform.bilibili.skip.BiliVideoSkipRepository"

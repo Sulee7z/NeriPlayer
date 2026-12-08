@@ -128,6 +128,14 @@ open class KugouKuwoAuthViewModel(
                 )
                 return@launch
             }
+            val complete = when (cookieKey) {
+                CookieKey.KUGOU -> moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasKugou(map)
+                CookieKey.KUWO -> moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasKuwo(map)
+            }
+            if (!complete) {
+                _events.send(KugouKuwoAuthEvent.ShowSnack(getApplication<Application>().getString(R.string.auth_cookie_invalid)))
+                return@launch
+            }
             try { repo.saveCookies(map) } catch (error: Exception) {
                 _events.send(KugouKuwoAuthEvent.ShowSnack(error.message.orEmpty()))
                 return@launch

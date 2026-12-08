@@ -41,6 +41,7 @@ import moe.ouom.neriplayer.ui.screen.tab.settings.auth.hasValidYouTubeAuthHealth
 import moe.ouom.neriplayer.ui.screen.tab.settings.auth.loadBiliAccountProfile
 import moe.ouom.neriplayer.ui.screen.tab.settings.auth.loadNeteaseAccountProfile
 import moe.ouom.neriplayer.ui.screen.tab.settings.auth.loadYouTubeAccountProfile
+import moe.ouom.neriplayer.ui.screen.tab.settings.auth.profileOrNull
 import moe.ouom.neriplayer.ui.screen.tab.settings.auth.rememberSettingsAccountProfile
 import moe.ouom.neriplayer.ui.screen.tab.settings.component.InlineMessage
 import moe.ouom.neriplayer.ui.screen.tab.settings.state.formatSyncTime
@@ -92,7 +93,7 @@ internal fun StartupPlatformAccounts(
             biliState.hasSavedCookies, biliState.health.savedAt, biliAuthorization.identity
         ),
         youtubeRequest = SettingsAccountProfileRequest(
-            youTubeState.hasSavedAuth, youtubeAuthorization.savedAt, youtubeAuthorization.identity
+            youTubeState.hasSavedAuth, 0L, youtubeAuthorization.identity
         ),
         isActive = isActive,
         youtubeEnabled = youtubeEnabled
@@ -100,8 +101,8 @@ internal fun StartupPlatformAccounts(
         when (platform) {
             SettingsAccountPlatform.Netease -> loadNeteaseAccountProfile(neteaseAuthorization)
             SettingsAccountPlatform.Bilibili -> loadBiliAccountProfile(biliAuthorization)
-            SettingsAccountPlatform.YouTube -> loadYouTubeAccountProfile(youtubeAuthorization)
-            SettingsAccountPlatform.QqMusic -> null
+            SettingsAccountPlatform.YouTube -> loadYouTubeAccountProfile(youtubeAuthorization).profileOrNull()
+            SettingsAccountPlatform.QqMusic, SettingsAccountPlatform.Kugou, SettingsAccountPlatform.Kuwo -> null
         }
     }
     StartupPlatformAccountsContent(
@@ -178,12 +179,6 @@ internal fun StartupPlatformAccountsContent(
     modifier: Modifier = Modifier
 ) {
     Column(modifier.fillMaxWidth().testTag("startupPlatformAccounts")) {
-        StepHeader(
-            icon = Icons.Outlined.Tune,
-            title = stringResource(AppR.string.onboarding_platforms_title),
-            description = stringResource(AppR.string.onboarding_platforms_desc)
-        )
-        Spacer(Modifier.height(18.dp))
         inlineMessage?.let {
             InlineMessage(text = it, onClose = { onInlineMessageChange(null) })
             Spacer(Modifier.height(14.dp))

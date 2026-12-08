@@ -115,6 +115,20 @@ class AudioPlayerServiceStartupTest {
     }
 
     @Test
+    fun `LAN sync satisfies a new foreground start on an already promoted service`() = withFixture {
+        create()
+        start(1)
+        val token = requireNotNull(session()).sessionToken
+        val notification = requireNotNull(shadow.lastForegroundNotification)
+
+        startForegroundSync("lan_listen", 2)
+
+        assertNotSame(notification, shadow.lastForegroundNotification)
+        assertTrue(shadow.isLastForegroundNotificationAttached)
+        assertEquals(token, session()?.sessionToken)
+    }
+
+    @Test
     fun `a browsing session keeps its token when playback starts`() = withFixture {
         create()
         val binding = bind()
@@ -237,20 +251,12 @@ class AudioPlayerServiceStartupTest {
 
     private class StartupFixture : AutoCloseable {
         private val application: Application = RuntimeEnvironment.getApplication()
-        private val registry = PlayerDependencies::class.java.getDeclaredField("registry").apply {
-            isAccessible = true
-        }.get(null)
-        private val environmentField = registry.javaClass.getDeclaredField("environment").apply {
-            isAccessible = true
-        }
-        private val previousEnvironment = environmentField.get(registry)
-        private val applicationField = PlayerManager::class.java.getDeclaredField("application").apply {
-            isAccessible = true
-        }
-        private val previousApplication = applicationField.get(null)
+        private val previousEnvironment: PlayerEnvironment?
+        private val previousApplication = PlayerManager.engine.applicationForTest
         private val previousInitialized = PlayerManager.initialized
         private val previousInitializationInProgress = PlayerManager.initializationInProgress
-        private val companionFields = listOf("isServiceInstanceActive", "isServiceForegroundActive", "activeServiceInstance")
+        private val companionFields = listOf("isServiceInstanceActive", "isServiceForegroundActive", "activeServiceInstance",
+            "lastSuccessfulSyncStartElapsedRealtime", "lastSuccessfulSyncStartSource")
             .associateWith { serviceField(it).get(null) }
         private val controller: org.robolectric.android.controller.ServiceController<AudioPlayerService>
         val service: AudioPlayerService
@@ -265,14 +271,16 @@ class AudioPlayerServiceStartupTest {
             `when`(settings.bluetoothMetadataModeFlow).thenReturn(MutableStateFlow(BluetoothMetadataMode.SongAndLyrics))
             val repositories = mock(PlayerRepositoryDependencies::class.java)
             `when`(repositories.settingsRepo).thenReturn(settings)
-            environmentField.set(registry, null)
+            previousEnvironment = PlayerDependencies.replaceForTest(null)
             PlayerDependencies.install(PlayerEnvironment(
                 application, repositories, mock(PlayerDownloadAccess::class.java), FakeListenTogetherAccess(),
                 presentation, { true }, { Job().apply { complete() } },
             ))
-            PlayerManager.application = application
-            PlayerManager.initialized = false
-            PlayerManager.initializationInProgress = false
+            PlayerManager.engine.installForTest(
+                application = application,
+                initialized = false,
+                initializationInProgress = false
+            )
             controller = Robolectric.buildService(AudioPlayerService::class.java)
             service = controller.get()
             doAnswer { safeMode }.`when`(presentation).shouldEnterSafeMode(service)
@@ -285,6 +293,12 @@ class AudioPlayerServiceStartupTest {
         fun start(startId: Int) = service.onStartCommand(
             AudioPlayerService.createSyncIntent(service, "startup_test"), 0, startId,
         )
+
+        fun startForegroundSync(source: String, startId: Int) {
+            assertTrue(AudioPlayerService.startSyncService(application, source, forceForeground = true))
+            val intent = requireNotNull(shadowOf(application).nextStartedService)
+            service.onStartCommand(intent, 0, startId)
+        }
 
         fun carIntent() = Intent(service, AudioPlayerService::class.java).setAction(AudioPlayerService.ACTION_BIND_CAR)
 
@@ -341,10 +355,12 @@ class AudioPlayerServiceStartupTest {
             session()?.release()
             if (shadow.isLastForegroundNotificationAttached) service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
             companionFields.forEach { (name, value) -> serviceField(name).set(null, value) }
-            PlayerManager.initialized = previousInitialized
-            PlayerManager.initializationInProgress = previousInitializationInProgress
-            applicationField.set(null, previousApplication)
-            environmentField.set(registry, previousEnvironment)
+            PlayerManager.engine.installForTest(
+                initialized = previousInitialized,
+                initializationInProgress = previousInitializationInProgress,
+                application = previousApplication
+            )
+            PlayerDependencies.replaceForTest(previousEnvironment)
             failPreferencesWith(null)
         }
     }

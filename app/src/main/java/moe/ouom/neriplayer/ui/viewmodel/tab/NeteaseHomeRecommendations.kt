@@ -5,6 +5,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.platform.netease.api.client.isNeteaseRiskControlCode
 import moe.ouom.neriplayer.platform.netease.mapping.parseNeteaseArtistSummaries
 import moe.ouom.neriplayer.common.collections.mergeDistinctBy
 import org.json.JSONArray
@@ -17,6 +18,16 @@ internal const val NETEASE_TOPLIST_HOT_ID = 3_778_678L
 internal const val NETEASE_FAN_RADAR_PLAYLIST_ID = 5_327_906_368L
 
 internal class ApiCodeException(val code: Int) : IllegalStateException("api_code=$code")
+
+/**
+ * 未登录时被网易按出口 IP 风控（-462 等）拦下的模块直接隐藏：应用内解除不了，报错只会占位。
+ * 登录后照常显示错误，账号相关的问题需要用户看到
+ */
+internal fun <T> homeNeteaseFailureSection(error: Throwable, hasLogin: Boolean): HomeSectionState<T> =
+    HomeSectionState(
+        error = buildHomeErrorText(error),
+        hidden = !hasLogin && error is ApiCodeException && isNeteaseRiskControlCode(error.code)
+    )
 
 enum class NeteaseHomeSongSource(
     val titleRes: Int,
@@ -137,10 +148,14 @@ internal fun parseNeteaseHomePlaylists(
         throw ApiCodeException(code)
     }
     val playlists = firstPlaylistArray(root) ?: return emptyList()
+    // 推荐接口偶尔会返回重复 id，首页网格以 id 作 LazyGrid key，重复会直接崩溃
+    val seenIds = HashSet<Long>()
     return buildList(playlists.length()) {
         for (index in 0 until playlists.length()) {
             val playlist = playlists.optJSONObject(index) ?: continue
-            parseNeteasePlaylistSummary(playlist)?.let(::add)
+            val summary = parseNeteasePlaylistSummary(playlist) ?: continue
+            if (!seenIds.add(summary.id)) continue
+            add(summary)
             if (size >= limit) break
         }
     }

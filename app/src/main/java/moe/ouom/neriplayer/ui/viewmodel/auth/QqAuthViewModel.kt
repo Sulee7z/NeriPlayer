@@ -118,9 +118,7 @@ class QqAuthViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 return@launch
             }
-            if (map["uin"].isNullOrBlank() ||
-                (map["qm_keyst"].isNullOrBlank() && map["p_skey"].isNullOrBlank() && map["skey"].isNullOrBlank())
-            ) {
+            if (!moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasQq(map)) {
                 _events.send(
                     QqAuthEvent.ShowSnack(
                         getApplication<Application>().getString(R.string.auth_cookie_invalid)

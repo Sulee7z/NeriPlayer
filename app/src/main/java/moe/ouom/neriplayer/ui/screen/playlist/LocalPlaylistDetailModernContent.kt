@@ -23,11 +23,26 @@ package moe.ouom.neriplayer.ui.screen.playlist
  * Updated: 2026/3/23
  */
 
+import moe.ouom.neriplayer.ui.screen.playlist.history.LocalPlaylistHistorySheet
+import moe.ouom.neriplayer.data.playlist.history.withLocalPlaylistHistoryAction
+import moe.ouom.neriplayer.data.playlist.history.LocalPlaylistHistoryAction
+import moe.ouom.neriplayer.data.model.playlist.LocalPlaylistSortOrder
+import moe.ouom.neriplayer.ui.screen.playlist.sort.LocalPlaylistSortSheet
+import moe.ouom.neriplayer.ui.screen.playlist.sort.LocalPlaylistSortStatusChip
+import moe.ouom.neriplayer.ui.screen.playlist.sort.directionLabelRes
+import moe.ouom.neriplayer.ui.screen.playlist.sort.labelRes
+import moe.ouom.neriplayer.ui.screen.playlist.sort.localPlaylistSortHint
 import moe.ouom.neriplayer.ui.component.playlist.NeteaseRemotePlaylistPickerDialog
 import moe.ouom.neriplayer.data.identity.identity
 import moe.ouom.neriplayer.data.identity.stableKey
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -57,16 +72,13 @@ import androidx.compose.material.icons.outlined.Sync
 import moe.ouom.neriplayer.ui.component.overlay.DensityScaledAlertDialog as AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import moe.ouom.neriplayer.ui.component.overlay.DropdownMenu
+import moe.ouom.neriplayer.ui.component.overlay.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -110,6 +122,8 @@ import moe.ouom.neriplayer.ui.component.playlist.PlaylistExportSheet
 import moe.ouom.neriplayer.ui.component.playlist.PlaylistSelectionActions
 import moe.ouom.neriplayer.ui.screen.playlist.curation.LocalCurationEntryAction
 import moe.ouom.neriplayer.ui.screen.playlist.curation.LocalCurationSheet
+import moe.ouom.neriplayer.platform.youtube.settings.YouTubeContentSettings
+import moe.ouom.neriplayer.platform.youtube.settings.visiblePlaylistSongs
 import moe.ouom.neriplayer.ui.screen.playlist.insert.PlaylistInsertDialog
 import moe.ouom.neriplayer.ui.screen.playlist.insert.PlaylistInsertPreview
 import moe.ouom.neriplayer.ui.screen.playlist.insert.isPlaylistInsertPreviewCurrent
@@ -162,6 +176,18 @@ internal fun LocalPlaylistDetailModernContent(
         var showInsertDialog by remember(playlistId) { mutableStateOf(false) }
         var insertInProgress by remember(playlistId) { mutableStateOf(false) }
         var curationSongs by remember(playlistId) { mutableStateOf<List<SongItem>?>(null) }
+        var showSortSheet by remember(playlistId) { mutableStateOf(false) }
+        var showHistorySheet by remember(playlistId) { mutableStateOf(false) }
+        val sortFieldLabel = stringResource(sort.order.field.labelRes())
+        val sortDirectionLabel = stringResource(sort.order.field.directionLabelRes(sort.order.descending))
+        // 排序视图下多选没有拖动手柄，进入多选时说明原因
+        LaunchedEffect(selectionMode) {
+            if (selectionMode && sort.canOrganize && !sort.order.isCustomOrder) {
+                snackbarHostState.showNeriSnackbar(
+                    composeResources.getString(AppR.string.playlist_sort_reorder_disabled, sortFieldLabel)
+                )
+            }
+        }
         val curatableTabSongs = remember(tabSongs) { tabSongs.filter { it.isLocalSong() } }
         val selectedDownloadableSongs = remember(selectedSongsForAction) {
             playlistDownloadCandidates(selectedSongsForAction)
@@ -250,6 +276,7 @@ internal fun LocalPlaylistDetailModernContent(
 
         val deletionInProgress = deletingSongCount > 0 ||
                 isDownloadedSongDeletionRunning(deleteProgress)
+        val playCountText = formatPlayCount(context, playlistPlayCount)
         PlaylistModernDetailFrame(
             header = PlaylistModernDetailHeader(
                 key = playlistId,
@@ -260,10 +287,11 @@ internal fun LocalPlaylistDetailModernContent(
                     CoreCommonR.string.local_playlist_total_duration,
                     totalDurationText,
                     tabSongs.size,
-                    formatPlayCount(context, playlistPlayCount)
+                    playCountText
                 ),
                 offlineMode = offlineMode,
-                hasCustomBackground = hasCustomBackground
+                hasCustomBackground = hasCustomBackground,
+                metaItems = localPlaylistHeroMeta(totalDurationText, tabSongs.size, playCountText)
             ),
             search = PlaylistModernDetailSearch(
                 visible = showSearch,
@@ -466,45 +494,16 @@ internal fun LocalPlaylistDetailModernContent(
             playbackActions = {
                 Column {
                     if (isLocalFilesPlaylist) {
-                        PrimaryTabRow(
-                            selectedTabIndex = selectedLocalFilesTabIndex,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            containerColor = Color.Transparent,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        ) {
-                            Tab(
-                                selected = selectedLocalFilesTab == LocalFilesSongTab.MANUALLY_ADDED,
-                                onClick = {
-                                    selectedLocalFilesTabIndex =
-                                        LocalFilesSongTab.MANUALLY_ADDED.ordinal
-                                    if (selectionMode) exitSelectionMode()
-                                },
-                                text = {
-                                    Text(
-                                        stringResource(CoreCommonR.string.local_files_manual_added)
-                                    )
-                                }
-                            )
-                            Tab(
-                                selected = selectedLocalFilesTab == LocalFilesSongTab.DOWNLOADED,
-                                onClick = {
-                                    selectedLocalFilesTabIndex =
-                                        LocalFilesSongTab.DOWNLOADED.ordinal
-                                    if (selectionMode) exitSelectionMode()
-                                },
-                                text = {
-                                    Text(
-                                        stringResource(CoreCommonR.string.local_files_downloaded)
-                                    )
-                                }
-                            )
-                        }
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(
-                                alpha = 0.5f
-                            )
+                        PlaylistSourceTabs(
+                            labels = listOf(
+                                stringResource(CoreCommonR.string.local_files_manual_added),
+                                stringResource(CoreCommonR.string.local_files_downloaded)
+                            ),
+                            selectedIndex = selectedLocalFilesTab.ordinal,
+                            onSelected = { index ->
+                                selectedLocalFilesTabIndex = LocalFilesSongTab.entries[index].ordinal
+                                if (selectionMode) exitSelectionMode()
+                            }
                         )
                     }
                     LocalPlaylistPlaybackActions(
@@ -521,8 +520,32 @@ internal fun LocalPlaylistDetailModernContent(
                         },
                         onExportToLocalPlaylist = {
                             showExportAllSheet = true
-                        }
+                        },
+                        onEnterSelection = {
+                            selectedKeysState.value = emptySet()
+                            selectionMode = true
+                        },
+                        sortAction = PlaylistSortAction(
+                            contentDescription = stringResource(
+                                AppR.string.playlist_sort_content_description,
+                                stringResource(AppR.string.playlist_sort_chip_label, sortFieldLabel, sortDirectionLabel)
+                            ),
+                            active = sort.order != LocalPlaylistSortOrder.Default,
+                            onClick = { showSortSheet = true }
+                        ),
+                        onOpenHistory = { showHistorySheet = true }
                     )
+                    AnimatedVisibility(
+                        visible = sort.order != LocalPlaylistSortOrder.Default,
+                        enter = fadeIn(tween(160)) + expandVertically(tween(200)),
+                        exit = fadeOut(tween(120)) + shrinkVertically(tween(180))
+                    ) {
+                        LocalPlaylistSortStatusChip(
+                            order = sort.order,
+                            onClick = { showSortSheet = true },
+                            onReset = { sort.onOrderChange(LocalPlaylistSortOrder.Default) }
+                        )
+                    }
                 }
             },
             content = {
@@ -560,6 +583,10 @@ internal fun LocalPlaylistDetailModernContent(
                             label = "row-scale"
                         )
                         val isFavoriteSong = favoriteSongLookup.contains(song)
+                        val songSortStats = sort.statsByKey?.get(songKey)
+                        val sortHint = remember(song, sort.order.field, songSortStats) {
+                            localPlaylistSortHint(context, song, sort.order.field, songSortStats, sort.albumOf)
+                        }
                         PlaylistModernSongRow(
                             song = song,
                             index = revIndex,
@@ -569,9 +596,13 @@ internal fun LocalPlaylistDetailModernContent(
                             selected = songKey in selectedKeysState.value,
                             current = currentSongLookup.contains(song),
                             playing = isPlaying,
-                            downloaded = songKey in downloadedSongKeys,
+                            downloaded = remember(song, downloadedSongKeys, downloadPresenceVersion) {
+                                songKey in downloadedSongKeys ||
+                                    GlobalDownloadManager.findDownloadedSongCached(song) != null
+                            },
                             downloadPresenceVersion = downloadPresenceVersion,
                             isDragging = isDragging,
+                            sortHint = sortHint,
                             modifier = Modifier.graphicsLayer {
                                 scaleX = rowScale
                                 scaleY = rowScale
@@ -579,7 +610,11 @@ internal fun LocalPlaylistDetailModernContent(
                             onClick = {
                                 if (selectionMode) toggleSelect(songKey)
                                 else {
-                                    val pos = queueIndexBySongKey[songKey] ?: -1
+                                    val pos = if (displayedSongs === tabSongs) {
+                                        revIndex
+                                    } else {
+                                        tabSongs.indexOfLast { it.stableKey() == songKey }
+                                    }
                                     if (pos >= 0) onSongClick(tabSongs, pos)
                                 }
                             },
@@ -801,6 +836,20 @@ internal fun LocalPlaylistDetailModernContent(
                 }
             },
             overlays = {
+                if (showHistorySheet) {
+                    LocalPlaylistHistorySheet(
+                        playlistId = playlistId,
+                        onDismissRequest = { showHistorySheet = false }
+                    )
+                }
+                if (showSortSheet) {
+                    LocalPlaylistSortSheet(
+                        sort = sort,
+                        songs = localSongs,
+                        canOrganize = sort.canOrganize && !blockSync,
+                        onDismissRequest = { showSortSheet = false }
+                    )
+                }
                 // 删除歌单二次确认
                 if (showDeletePlaylistConfirm) {
                     AlertDialog(
@@ -1216,17 +1265,18 @@ internal fun LocalPlaylistDetailModernContent(
 
                 if (showInsertDialog && selectionMode && canReorderCurrentSongs) {
                     PlaylistInsertDialog(
-                        songs = localSongs.toList(),
+                        songs = tabSongs,
                         selectedKeys = selectedKeysState.value,
                         offlineMode = offlineMode,
                         onDismiss = { showInsertDialog = false },
                         onConfirm = { preview ->
                             val sourceSongs = localSongs.toList()
-                            val currentKeys = sourceSongs.map { it.stableKey() }
-                            if (blockSync || insertInProgress || !isPlaylistInsertPreviewCurrent(
-                                    preview, currentKeys, selectedKeysState.value
-                                )
-                            ) {
+                            val visibleKeys = YouTubeContentSettings.preferences.value.visiblePlaylistSongs(sourceSongs)
+                                .map { it.stableKey() }
+                            val merged = if (isPlaylistInsertPreviewCurrent(preview, visibleKeys, selectedKeysState.value)) {
+                                reorderVisiblePlaylistSlots(sourceSongs, preview.orderedKeys) { it.stableKey() }
+                            } else null
+                            if (blockSync || insertInProgress || merged == null) {
                                 showInsertDialog = false
                                 scope.launch {
                                     snackbarHostState.showNeriSnackbar(
@@ -1234,9 +1284,8 @@ internal fun LocalPlaylistDetailModernContent(
                                     )
                                 }
                             } else {
-                                val songsByKey = sourceSongs.associateBy { it.stableKey() }
                                 val originalOrder = sourceSongs.map { it.identity() }
-                                val newOrder = preview.orderedKeys.map { songsByKey.getValue(it).identity() }
+                                val newOrder = merged.map { it.identity() }
                                 showInsertDialog = false
                                 insertInProgress = true
                                 scope.launchLocalPlaylistMutation(
@@ -1259,11 +1308,13 @@ internal fun LocalPlaylistDetailModernContent(
                                         }
                                     }
                                 ) {
-                                    repo.reorderSongs(
-                                        playlistId = playlistId,
-                                        newOrder = newOrder,
-                                        expectedOrder = originalOrder
-                                    )
+                                    withLocalPlaylistHistoryAction(LocalPlaylistHistoryAction.INSERT) {
+                                        repo.reorderSongs(
+                                            playlistId = playlistId,
+                                            newOrder = newOrder,
+                                            expectedOrder = originalOrder
+                                        )
+                                    }
                                 }
                             }
                         }

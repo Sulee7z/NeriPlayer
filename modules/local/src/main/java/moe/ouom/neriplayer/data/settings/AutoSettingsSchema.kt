@@ -18,8 +18,7 @@ import moe.ouom.neriplayer.data.model.settings.lyrics.DEFAULT_KUGOU_LYRIC_OFFSET
 import moe.ouom.neriplayer.data.model.settings.lyrics.DEFAULT_LRCLIB_LYRIC_OFFSET_MS
 import moe.ouom.neriplayer.data.model.settings.lyrics.DEFAULT_LYRIC_SOURCE
 import moe.ouom.neriplayer.data.model.settings.lyrics.DEFAULT_QQ_MUSIC_LYRIC_OFFSET_MS
-import moe.ouom.neriplayer.data.model.settings.lyrics.FLOATING_LYRICS_ALIGNMENT_CENTER
-import moe.ouom.neriplayer.data.model.settings.lyrics.FLOATING_LYRICS_RENDER_STYLE_SHADOW
+import moe.ouom.neriplayer.data.settings.lyrics.FloatingLyricsSettingsSection
 import moe.ouom.neriplayer.data.settings.lyrics.LyricSourcePreferencePolicy
 import moe.ouom.neriplayer.data.model.settings.playback.DEFAULT_MOBILE_DATA_BILI_AUDIO_QUALITY
 import moe.ouom.neriplayer.data.model.settings.playback.DEFAULT_MOBILE_DATA_NETEASE_AUDIO_QUALITY
@@ -27,6 +26,7 @@ import moe.ouom.neriplayer.data.model.settings.playback.DEFAULT_MOBILE_DATA_YOUT
 import moe.ouom.neriplayer.data.settings.playback.DEFAULT_PLAYBACK_SERVICE_IDLE_SHUTDOWN_MINUTES
 import moe.ouom.neriplayer.data.settings.playback.PlaybackServiceIdleShutdownPreference
 import moe.ouom.neriplayer.data.settings.playback.PlaybackSettingsSection
+import moe.ouom.neriplayer.data.settings.update.AppUpdateSettingsSection
 import moe.ouom.neriplayer.data.settings.storage.CacheSizePolicy
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.data.model.settings.download.DEFAULT_DOWNLOAD_PARALLELISM
@@ -225,6 +225,21 @@ object AutoSettingsSchema {
             descriptionRes = CoreCommonR.string.settings_youtube_enabled_desc,
             iconRes = CoreCommonR.drawable.ic_youtube
         )
+
+        @AutoSetting(key = "youtube_content_language", type = SettingValueType.String, order = 101, access = SettingAccessMode.KeyOnly)
+        val youtubeContentLanguage = Unit
+
+        @AutoSetting(key = "youtube_content_country", type = SettingValueType.String, order = 102, access = SettingAccessMode.KeyOnly)
+        val youtubeContentCountry = Unit
+
+        @AutoSetting(key = "youtube_playlist_suggestion_source", type = SettingValueType.String, defaultString = "Both", order = 103, access = SettingAccessMode.KeyOnly)
+        val youtubePlaylistSuggestionSource = Unit
+
+        @AutoSetting(key = "youtube_hide_explicit", order = 104, access = SettingAccessMode.KeyOnly)
+        val youtubeHideExplicit = Unit
+
+        @AutoSetting(key = "youtube_hide_music_videos", order = 105, access = SettingAccessMode.KeyOnly)
+        val youtubeHideMusicVideos = Unit
 
         @AutoSetting(order = 110)
         val biliSkipSegmentPromptEnabled = autoSwitchSetting(
@@ -538,8 +553,125 @@ object AutoSettingsSchema {
             ui = SettingUiType.Custom
         )
         val homeCardBilibili = autoSetting(
-            titleRes = CoreCommonR.string.settings_home_card_bilibili,
-            descriptionRes = CoreCommonR.string.settings_home_card_bilibili_desc
+            titleRes = CoreCommonR.string.settings_home_card_bilibili
+        )
+
+        @AutoSetting(
+            key = "home_major_order",
+            type = SettingValueType.String,
+            defaultString = "continue,radar,trending,recommended,bilibili",
+            order = 71,
+            ui = SettingUiType.Custom
+        )
+        val homeMajorOrder = autoSetting(
+            titleRes = CoreCommonR.string.settings_home_major_order,
+            descriptionRes = CoreCommonR.string.settings_home_major_order_desc
+        )
+
+        @AutoSetting(
+            key = "home_trending_order",
+            type = SettingValueType.String,
+            defaultString = "top_soaring,personalized_new_songs,top_hot,top_new",
+            order = 72,
+            ui = SettingUiType.Custom
+        )
+        val homeTrendingOrder = autoSetting(
+            titleRes = CoreCommonR.string.settings_home_trending_order,
+            descriptionRes = CoreCommonR.string.settings_home_trending_order_desc
+        )
+
+        @AutoSetting(
+            key = "home_trending_hidden",
+            type = SettingValueType.String,
+            defaultString = "",
+            order = 73,
+            ui = SettingUiType.Custom
+        )
+        val homeTrendingHidden = autoSetting(
+            titleRes = CoreCommonR.string.settings_home_trending_visible
+        )
+
+        @AutoSetting(
+            key = "home_radar_order",
+            type = SettingValueType.String,
+            defaultString = "personal_radar,radar_playlists,daily_recommend,private_fm",
+            order = 74,
+            ui = SettingUiType.Custom
+        )
+        val homeRadarOrder = autoSetting(
+            titleRes = CoreCommonR.string.settings_home_radar_order,
+            descriptionRes = CoreCommonR.string.settings_home_radar_order_desc
+        )
+
+        @AutoSetting(
+            key = "home_radar_hidden",
+            type = SettingValueType.String,
+            defaultString = "",
+            order = 75,
+            ui = SettingUiType.Custom
+        )
+        val homeRadarHidden = autoSetting(
+            titleRes = CoreCommonR.string.settings_home_radar_visible
+        )
+
+        @AutoSetting(
+            key = "home_recommended_order",
+            type = SettingValueType.String,
+            defaultString = "personalized,daily_resource,high_quality,hot_playlists,acg_playlists",
+            order = 76,
+            ui = SettingUiType.Custom
+        )
+        val homeRecommendedOrder = autoSetting(
+            titleRes = CoreCommonR.string.settings_home_recommended_order,
+            descriptionRes = CoreCommonR.string.settings_home_recommended_order_desc
+        )
+
+        @AutoSetting(
+            key = "home_recommended_hidden",
+            type = SettingValueType.String,
+            defaultString = "",
+            order = 77,
+            ui = SettingUiType.Custom
+        )
+        val homeRecommendedHidden = autoSetting(
+            titleRes = CoreCommonR.string.settings_home_recommended_visible
+        )
+
+        @AutoSetting(
+            key = "international_home_order",
+            type = SettingValueType.String,
+            order = 78,
+            access = SettingAccessMode.KeyOnly
+        )
+        val internationalHomeOrder = autoSetting(titleRes = CoreCommonR.string.settings_home_major_order)
+
+        @AutoSetting(
+            key = "international_home_hidden",
+            type = SettingValueType.String,
+            order = 79,
+            access = SettingAccessMode.KeyOnly
+        )
+        val internationalHomeHidden = autoSetting(titleRes = CoreCommonR.string.settings_personalization_home_section)
+
+        @AutoSetting(
+            key = "international_home_feed_hidden",
+            type = SettingValueType.String,
+            order = 80,
+            access = SettingAccessMode.KeyOnly
+        )
+        val internationalHomeFeedHidden = autoSetting(titleRes = CoreCommonR.string.international_home_feed)
+
+        // 空串表示跟随默认顺序，默认顺序随国际化开关变化，不能写死在这里
+        @AutoSetting(
+            key = "library_tab_order",
+            type = SettingValueType.String,
+            defaultString = "",
+            order = 81,
+            ui = SettingUiType.Custom
+        )
+        val libraryTabOrder = autoSetting(
+            titleRes = CoreCommonR.string.settings_library_tab_order,
+            descriptionRes = CoreCommonR.string.settings_library_tab_order_desc
         )
     }
 
@@ -864,6 +996,19 @@ object AutoSettingsSchema {
         )
 
         @AutoSetting(
+            key = "enhanced_visual_effects_enabled",
+            type = SettingValueType.Boolean,
+            defaultBoolean = true,
+            order = 18,
+            ui = SettingUiType.Custom
+        )
+        val enhancedVisualEffectsEnabled = autoSetting(
+            titleRes = CoreCommonR.string.settings_enhanced_visual_effects,
+            descriptionRes = CoreCommonR.string.settings_enhanced_visual_effects_desc,
+            icon = AutoSettingIcon.AutoAwesome
+        )
+
+        @AutoSetting(
             key = "advanced_blur_enabled",
             type = SettingValueType.Boolean,
             defaultBoolean = true,
@@ -1109,7 +1254,7 @@ object AutoSettingsSchema {
     @AutoSettingsSection(
         order = 65
     )
-    object lyrics {
+    object lyrics : FloatingLyricsSettingsSection() {
         val metadata = autoSettingsSection(
             titleRes = CoreCommonR.string.settings_lyrics_offset,
             descriptionRes = CoreCommonR.string.settings_lyrics_offset_expand,
@@ -1147,9 +1292,11 @@ object AutoSettingsSchema {
             type = SettingValueType.Boolean,
             defaultBoolean = false,
             order = 12,
-            ui = SettingUiType.Switch
+            ui = SettingUiType.Custom
         )
-        val liveUpdateLyricEnabled = autoSetting(
+        val liveUpdateLyricEnabled = autoSwitchSetting(
+            key = "live_update_lyric_enabled",
+            defaultValue = false,
             titleRes = CoreCommonR.string.settings_live_update_lyric_enabled,
             descriptionRes = CoreCommonR.string.settings_live_update_lyric_enabled_desc,
             icon = AutoSettingIcon.Subtitles
@@ -1167,230 +1314,6 @@ object AutoSettingsSchema {
             descriptionRes = CoreCommonR.string.settings_status_bar_lyrics_summary,
             iconRes = CoreCommonR.drawable.ic_statusbar
         )
-
-        @AutoSetting(
-            key = "floating_lyrics_enabled",
-            type = SettingValueType.Boolean,
-            defaultBoolean = false,
-            order = 14,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsEnabled = autoSetting(
-            titleRes = CoreCommonR.string.settings_floating_lyrics_title,
-            descriptionRes = CoreCommonR.string.settings_floating_lyrics_desc,
-            icon = AutoSettingIcon.Subtitles
-        )
-
-        @AutoSetting(
-            key = "floating_lyrics_hide_in_app",
-            type = SettingValueType.Boolean,
-            defaultBoolean = false,
-            order = 15,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsHideInApp = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_long_press_drag_enabled",
-            type = SettingValueType.Boolean,
-            defaultBoolean = true,
-            order = 16,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsLongPressDragEnabled = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_text_color",
-            type = SettingValueType.String,
-            defaultString = "FFFFFF",
-            order = 16,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsTextColor = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_render_style",
-            type = SettingValueType.String,
-            defaultString = FLOATING_LYRICS_RENDER_STYLE_SHADOW,
-            order = 17,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsRenderStyle = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_outline_color",
-            type = SettingValueType.String,
-            defaultString = "121212",
-            order = 17,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsOutlineColor = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_font_size_sp",
-            type = SettingValueType.Float,
-            defaultFloat = 22f,
-            order = 18,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsFontSizeSp = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_outline_width_dp",
-            type = SettingValueType.Float,
-            defaultFloat = 1.6f,
-            order = 19,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsOutlineWidthDp = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_lyric_alpha",
-            type = SettingValueType.Float,
-            defaultFloat = 1f,
-            order = 19,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsLyricAlpha = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_translation_outline_width_dp",
-            type = SettingValueType.Float,
-            defaultFloat = 1.152f,
-            order = 19,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsTranslationOutlineWidthDp = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_translation_alpha",
-            type = SettingValueType.Float,
-            defaultFloat = 0.72f,
-            order = 19,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsTranslationAlpha = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_max_width_dp",
-            type = SettingValueType.Float,
-            defaultFloat = 280f,
-            order = 20,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsMaxWidthDp = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_position_x",
-            type = SettingValueType.Float,
-            defaultFloat = 0.1f,
-            order = 21,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsPositionX = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_position_y",
-            type = SettingValueType.Float,
-            defaultFloat = 0.7f,
-            order = 22,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsPositionY = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_landscape_position_x",
-            type = SettingValueType.Float,
-            defaultFloat = 0.1f,
-            order = 23,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsLandscapePositionX = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_landscape_position_y",
-            type = SettingValueType.Float,
-            defaultFloat = 0.7f,
-            order = 24,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsLandscapePositionY = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_alignment",
-            type = SettingValueType.String,
-            defaultString = FLOATING_LYRICS_ALIGNMENT_CENTER,
-            order = 23,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsAlignment = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_show_translation",
-            type = SettingValueType.Boolean,
-            defaultBoolean = true,
-            order = 24,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsShowTranslation = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_reveal_animation_enabled",
-            type = SettingValueType.Boolean,
-            defaultBoolean = true,
-            order = 25,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsRevealAnimationEnabled = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_sentence_count",
-            type = SettingValueType.Int,
-            defaultInt = 1,
-            order = 25,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsSentenceCount = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_long_line_mode",
-            type = SettingValueType.String,
-            defaultString = "scroll",
-            order = 25,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsLongLineMode = Unit
-
-        @AutoSetting(
-            key = "floating_lyrics_landscape_max_width_dp",
-            type = SettingValueType.Float,
-            defaultFloat = 280f,
-            order = 25,
-            ui = SettingUiType.Custom,
-            access = SettingAccessMode.KeyOnly
-        )
-        val floatingLyricsLandscapeMaxWidthDp = Unit
 
         @AutoSetting(
             key = "external_bluetooth_lyrics_enabled",
@@ -1598,6 +1521,22 @@ object AutoSettingsSchema {
         val customSourceAlwaysProxy = autoSetting(
             titleRes = CoreCommonR.string.settings_custom_source_always_proxy,
             descriptionRes = CoreCommonR.string.settings_custom_source_always_proxy_desc
+        )
+
+        @AutoSetting(key = "network_proxy_endpoint", type = SettingValueType.String, order = 20, ui = SettingUiType.Custom)
+        val proxyEndpoint = autoStringSetting(
+            key = "network_proxy_endpoint",
+            titleRes = CoreCommonR.string.settings_custom_proxy,
+            descriptionRes = CoreCommonR.string.settings_custom_proxy_desc,
+            icon = AutoSettingIcon.Router
+        )
+
+        @AutoSetting(key = "network_doh_endpoint", type = SettingValueType.String, order = 30, ui = SettingUiType.Custom)
+        val dohEndpoint = autoStringSetting(
+            key = "network_doh_endpoint",
+            titleRes = CoreCommonR.string.settings_dns_over_https,
+            descriptionRes = CoreCommonR.string.settings_dns_over_https_desc,
+            icon = AutoSettingIcon.Cloud
         )
     }
 
@@ -1852,10 +1791,25 @@ object AutoSettingsSchema {
             descriptionRes = CoreCommonR.string.settings_netease_auto_sync_like_desc,
             iconRes = CoreCommonR.drawable.ic_netease_cloud_music
         )
+        @AutoSetting(order = 991, ui = SettingUiType.Custom)
+        val lanHostPermissions = autoIntSetting(
+            key = "lan_listen_host_permissions", defaultValue = 7,
+            titleRes = CoreCommonR.string.lan_permissions, icon = AutoSettingIcon.Bolt
+        )
+
+        @AutoSetting(order = 990, ui = SettingUiType.Custom)
+        val lanNudgeMs = autoIntSetting(
+            key = "lan_listen_nudge_ms", defaultValue = 0,
+            titleRes = CoreCommonR.string.lan_nudge, icon = AutoSettingIcon.Bolt
+        )
+
         val metadata = autoSettingsSection(
             titleRes = CoreCommonR.string.settings_playback,
             descriptionRes = CoreCommonR.string.settings_playback_expand,
             icon = AutoSettingIcon.PlaylistPlay
         )
     }
+
+    @AutoSettingsSection(order = 120)
+    object appUpdate : AppUpdateSettingsSection() { val metadata = appUpdateSectionMetadata() }
 }

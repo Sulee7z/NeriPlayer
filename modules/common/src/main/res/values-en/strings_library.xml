@@ -43,6 +43,8 @@
     <string name="library_favorite_search_empty">No matching favorites found</string>
     <string name="library_favorite_search_empty_hint">Try a name, source, artist, or song name</string>
     <string name="library_tab_local">Local</string>
+    <string name="library_tab_move_earlier">Move earlier</string>
+    <string name="library_tab_move_later">Move later</string>
     <string name="library_tab_favorite">Favorites</string>
     <string name="library_tab_netease">Netease</string>
     <string name="library_tab_netease_album">Netease - Albums</string>
@@ -52,7 +54,7 @@
     <string name="library_create_playlist_default">New Playlist</string>
     <string name="library_name_reserved">This name is reserved for \"%s\", please choose another name~</string>
     <string name="library_name_exists">A playlist with this name already exists, please choose another name</string>
-    <string name="library_create_new">+ Create Playlist</string>
+    <string name="library_create_new">Create playlist</string>
     <string name="library_qqmusic_coming">Coming Soon</string>
     <string name="library_netease_tab_playlists">Playlists</string>
     <string name="library_netease_tab_albums">Albums</string>
@@ -71,6 +73,9 @@
     <string name="netease_cloud_login_hint">Sign in from Settings to listen to music uploaded to your cloud</string>
     <string name="netease_cloud_loading_more">Loading more…</string>
     <string name="netease_cloud_incomplete_hint">Cloud songs are not fully loaded. Refresh and try again.</string>
+    <string name="netease_cloud_search_hint">Search cloud songs</string>
+    <string name="netease_cloud_search_empty">No matching cloud songs</string>
+    <string name="netease_cloud_export_selection_stale">Selected songs no longer match the current list. Please select again.</string>
     <string name="library_bili_empty">No Bilibili favorites or collections loaded yet</string>
     <string name="library_bili_hint">Sign in to Bilibili to load created favorites, subscribed favorites, and saved collections</string>
     <string name="library_bili_search_hint">Search favorites / collections</string>
@@ -80,6 +85,8 @@
     <string name="library_bili_collected_favorite">Subscribed favorites</string>
     <string name="library_bili_collection">Collection</string>
     <string name="library_bili_series">Series</string>
+    <string name="library_bili_watch_later">Watch later</string>
+    <string name="library_bili_watch_later_hint">Listen to videos saved to Watch later on Bilibili</string>
     <string name="library_youtube_music_empty">No YouTube Music playlists yet</string>
     <string name="library_youtube_music_hint">Make sure YouTube is signed in, then the app will load playlists from your library</string>
     <string name="library_youtube_music_open_playlist">Open Playlist</string>

@@ -1,5 +1,6 @@
 package moe.ouom.neriplayer.core.download.catalog
 
+import moe.ouom.neriplayer.data.model.youtube.music.YouTubeContentLabel
 import moe.ouom.neriplayer.data.identity.stableKey
 
 import moe.ouom.neriplayer.core.download.ManagedDownloadStorage
@@ -13,6 +14,7 @@ import moe.ouom.neriplayer.data.local.database.entity.MigrationMetadataEntity
 import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.data.model.stableKey
 import org.json.JSONArray
+import moe.ouom.neriplayer.core.download.StoredEntry
 
 internal object ManagedLibraryItemRoomStore {
     suspend fun clearPreviews(
@@ -26,7 +28,7 @@ internal object ManagedLibraryItemRoomStore {
     suspend fun upsert(
         context: Context,
         song: SongItem,
-        audio: ManagedDownloadStorage.StoredEntry,
+        audio: StoredEntry,
         state: String,
         metadataRevision: Long = System.currentTimeMillis(),
         database: NeriUserDataDatabase = NeriUserDataDatabase.getInstance(context)
@@ -36,6 +38,7 @@ internal object ManagedLibraryItemRoomStore {
         val preview = ManagedLibraryItemEntity(
                 rootKey = libraryId,
                 stableKey = stableKey,
+                youtubeContentLabel = song.youtubeContentLabel?.name,
                 artifactId = "managed:$libraryId:$stableKey",
                 state = state,
                 audioName = audio.logicalName,
@@ -82,6 +85,7 @@ internal object ManagedLibraryItemRoomStore {
         val preview = ManagedLibraryItemEntity(
                 rootKey = libraryId,
                 stableKey = stableKey,
+                youtubeContentLabel = song.youtubeContentLabel?.name,
                 artifactId = "managed:$libraryId:$stableKey",
                 state = state,
                 audioReference = reference,
@@ -140,6 +144,7 @@ internal object ManagedLibraryItemRoomStore {
                     downloadTime = row.downloadedAtMs ?: row.updatedAtMs,
                     mediaUri = reference.takeIf { it.startsWith("content://") },
                     stableKey = row.stableKey,
+                    youtubeContentLabel = YouTubeContentLabel.fromName(row.youtubeContentLabel),
                     localFileName = row.audioName
                 )
             }.toList()
@@ -190,6 +195,7 @@ internal object ManagedLibraryItemRoomStore {
                 val preview = ManagedLibraryItemEntity(
                     rootKey = libraryId,
                     stableKey = stableKey,
+                    youtubeContentLabel = song.youtubeContentLabel?.name,
                     artifactId = "managed:$libraryId:$stableKey",
                     state = state,
                     audioReference = reference,
@@ -262,6 +268,7 @@ internal object ManagedLibraryItemRoomStore {
                 val preview = ManagedLibraryItemEntity(
                     rootKey = libraryId,
                     stableKey = stableKey,
+                    youtubeContentLabel = song.youtubeContentLabel?.name,
                     artifactId = "managed:$libraryId:$stableKey",
                     state = state,
                     audioReference = reference,
@@ -321,6 +328,7 @@ internal object ManagedLibraryItemRoomStore {
             locatorHint = locatorHint,
             titlePreview = titlePreview,
             artistPreview = artistPreview,
+            youtubeContentLabel = item.youtubeContentLabel,
             coverKeyPreview = coverKeyPreview,
             metadataRevision = metadataRevision
         )

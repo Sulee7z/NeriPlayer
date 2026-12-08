@@ -51,6 +51,8 @@ class YouTubeMusicPlaylistDetailMappingTest {
             filled
         )
         assertEquals(30, detail(trackCount = 30).toYouTubeMusicPlaylist(fallback).trackCount)
+        val filtered = detail(trackCount = 30, tracks = emptyList()).copy(filteredEmpty = true)
+        assertEquals(0, filtered.toYouTubeMusicPlaylist(fallback).trackCount)
     }
 
     @Test
@@ -75,6 +77,8 @@ class YouTubeMusicPlaylistDetailMappingTest {
         assertEquals("Fallback subtitle", withoutCreator.subtitle)
         assertEquals(1, withoutCreator.trackCount)
         assertEquals("Cached Creator", withCreator.creatorName)
+        val filtered = cached.copy(trackCount = 9, tracks = emptyList(), filteredEmpty = true)
+        assertEquals(0, filtered.toYouTubeMusicPlaylist(fallback).trackCount)
     }
 
     @Test
@@ -95,6 +99,46 @@ class YouTubeMusicPlaylistDetailMappingTest {
         assertEquals("youtubeMusic", song.channelId)
         assertEquals("v1", song.audioId)
         assertEquals(1_000L, song.durationMs)
+    }
+
+    @Test
+    fun `album tracks without their own cover use the album cover`() {
+        val album = fallback.copy(
+            browseId = "MPREb_album",
+            playlistId = "OLAK5uy_album",
+            coverUrl = "https://album.jpg"
+        )
+
+        val first = track(videoId = "v1", coverUrl = "").toPlaylistSongItem(album)
+        val next = track(videoId = "v2", coverUrl = " ").toPlaylistSongItem(album)
+        val cached = cachedTrack().copy(coverUrl = "").toPlaylistSongItem(album)
+
+        assertEquals("https://album.jpg", first.coverUrl)
+        assertEquals("https://album.jpg", first.originalCoverUrl)
+        assertEquals("https://album.jpg", next.coverUrl)
+        assertEquals("https://album.jpg", cached.coverUrl)
+    }
+
+    @Test
+    fun `album playlist ids are recognised without an album browse id`() {
+        val byPlaylistId = fallback.copy(browseId = "", playlistId = "OLAK5uy_album", coverUrl = "https://album.jpg")
+        val byBrowseId = fallback.copy(browseId = "VLOLAK5uy_album", playlistId = "", coverUrl = "https://album.jpg")
+
+        assertEquals("https://album.jpg", resolveYouTubeMusicPlaylistTrackCoverUrl(byPlaylistId, "v1", ""))
+        assertEquals("https://album.jpg", resolveYouTubeMusicPlaylistTrackCoverUrl(byBrowseId, "v1", ""))
+    }
+
+    @Test
+    fun `album cover selection keeps track covers and falls back to the video`() {
+        val album = fallback.copy(browseId = "MPREb_album", playlistId = "OLAK5uy_album", coverUrl = "")
+
+        assertEquals("https://track.jpg", resolveYouTubeMusicPlaylistTrackCoverUrl(album, "v1", "https://track.jpg"))
+        assertEquals(
+            "https://track.jpg",
+            resolveYouTubeMusicPlaylistTrackCoverUrl(album.copy(coverUrl = "https://album.jpg"), "v1", "https://track.jpg")
+        )
+        assertEquals("https://i.ytimg.com/vi/v1/hqdefault.jpg", resolveYouTubeMusicPlaylistTrackCoverUrl(album, "v1", ""))
+        assertEquals("https://i.ytimg.com/vi/v1/hqdefault.jpg", resolveYouTubeMusicPlaylistTrackCoverUrl(fallback, "v1", ""))
     }
 
     @Test

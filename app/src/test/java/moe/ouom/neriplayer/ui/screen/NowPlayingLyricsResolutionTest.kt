@@ -1,7 +1,6 @@
 package moe.ouom.neriplayer.ui.screen
 
 import kotlinx.coroutines.test.runTest
-import moe.ouom.neriplayer.core.download.ManagedDownloadStorage
 import moe.ouom.neriplayer.data.local.media.LocalLyricsScanMetadata
 import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.data.model.lyrics.LyricEntry
@@ -25,6 +24,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import moe.ouom.neriplayer.core.download.DownloadedLyricsBundle
 
 class NowPlayingLyricsResolutionTest {
     private val song = SongItem(6L, "Remote", "Artist", "Album", 1L, 60_000L, null)
@@ -40,7 +40,7 @@ class NowPlayingLyricsResolutionTest {
         }
         val originalSources = listOf(
             inputs(song.copy(matchedLyric = raw)),
-            inputs(localSong, downloaded = ManagedDownloadStorage.DownloadedLyricsBundle(raw, null, null,
+            inputs(localSong, downloaded = DownloadedLyricsBundle(raw, null, null,
                 hasOriginalSidecar = true), managed = true)
         )
         for (input in originalSources) {
@@ -56,7 +56,7 @@ class NowPlayingLyricsResolutionTest {
     @Test
     fun `confirmed edited variants override local download and word timing refresh including explicit clears`() = runTest {
         val local = LocalLyricsScanMetadata("[00:01.00]local", "[00:01.00]local translation", "[00:01.00]local romanized")
-        val downloaded = ManagedDownloadStorage.DownloadedLyricsBundle(
+        val downloaded = DownloadedLyricsBundle(
             "[00:01.00]download", "[00:01.00]download translation", "[00:01.00]download romanized",
             hasOriginalSidecar = true, hasTranslatedSidecar = true, hasRomanizedSidecar = true
         )
@@ -91,7 +91,7 @@ class NowPlayingLyricsResolutionTest {
         val local = LocalLyricsScanMetadata(
             lyric = "local", translatedLyric = "local translation", romanizedLyric = "local phonetic"
         )
-        val downloaded = ManagedDownloadStorage.DownloadedLyricsBundle(
+        val downloaded = DownloadedLyricsBundle(
             lyric = "downloaded", translatedLyric = "downloaded translation",
             romanizedLyric = "downloaded phonetic", hasOriginalSidecar = true,
             hasTranslatedSidecar = true, hasRomanizedSidecar = true
@@ -231,7 +231,7 @@ class NowPlayingLyricsResolutionTest {
 
     @Test
     fun `blank translated sidecar suppresses online translation and empty refresh`() = runTest {
-        val inputs = inputs(localSong, downloaded = ManagedDownloadStorage.DownloadedLyricsBundle(
+        val inputs = inputs(localSong, downloaded = DownloadedLyricsBundle(
             lyric = "[00:01.00]original", translatedLyric = "", romanizedLyric = null,
             hasOriginalSidecar = true,
             hasTranslatedSidecar = true
@@ -265,10 +265,39 @@ class NowPlayingLyricsResolutionTest {
         assertFalse(shouldDelayNowPlayingOnlineLyrics(inputs.copy(currentMediaUrl = "https://audio.example/stream")))
     }
 
+    @Test
+    fun `lan session local song resolves all variants through the shared presentation online path`() = runTest {
+        // 副机的 LAN 会话歌：本地 channel + 缓存文件 URI，无任何本机扫描/下载记录。
+        // 歌词必须走 online*（命中 PlayerManager 的共享 presentation 钩子），而不是被本地短路成空。
+        val lanSong = song.copy(
+            channelId = "local",
+            audioId = "a".repeat(64),
+            mediaUri = "file:///data/user/0/app/cache/lan/aac",
+            sourceStableKey = "lan-session:local:" + "a".repeat(64)
+        )
+        val seen = mutableListOf<String>()
+        val sources = object : FakeNowPlayingLyricsSources() {
+            override suspend fun onlineOriginal(song: SongItem): List<LyricEntry> {
+                seen += "original"; return listOf(LyricEntry("shared", 0L, 1000L))
+            }
+            override suspend fun onlineTranslated(song: SongItem): List<LyricEntry> {
+                seen += "translated"; return listOf(LyricEntry("shared 翻译", 0L, 1000L))
+            }
+            override suspend fun onlineRomanized(song: SongItem): List<LyricEntry> {
+                seen += "romanized"; return listOf(LyricEntry("shared romaji", 0L, 1000L))
+            }
+        }
+        val input = inputs(lanSong)
+        assertEquals(listOf("shared"), resolveBackgroundOriginal(input, NowPlayingBackgroundRawLyrics(null, null, null), sources).map { it.text })
+        assertEquals(listOf("shared 翻译"), resolveBackgroundTranslated(input, NowPlayingBackgroundRawLyrics(null, null, null), sources).map { it.text })
+        assertEquals(listOf("shared romaji"), resolveBackgroundPhonetic(input, NowPlayingNeteaseFallback("", ""), sources).map { it.text })
+        assertTrue(seen.containsAll(listOf("original", "translated", "romanized")))
+    }
+
     private fun inputs(
         song: SongItem,
         local: LocalLyricsScanMetadata? = null,
-        downloaded: ManagedDownloadStorage.DownloadedLyricsBundle? = null,
+        downloaded: DownloadedLyricsBundle? = null,
         managed: Boolean = false,
         preferWordTimed: Boolean = true,
         mediaUrl: String? = null

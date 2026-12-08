@@ -1,13 +1,35 @@
 package moe.ouom.neriplayer.platform.youtube.auth
 
 import moe.ouom.neriplayer.data.model.youtube.auth.ROTATION_DEFAULT_INTERVAL_MS
+import kotlinx.coroutines.test.runTest
+import moe.ouom.neriplayer.data.model.youtube.auth.YouTubeCookieRotationOutcome
 import moe.ouom.neriplayer.data.model.youtube.auth.YouTubeCookieRotationState
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class YouTubeCookieRotatorTest {
+    @Test
+    fun periodicChecksWaitForTheServerAdvertisedIntervalAcrossRestarts() = runTest {
+        val previous = YouTubeCookieRotationState(lastRotatedAtMs = 5_000L, rotationIntervalMs = 900_000L)
+        val store = object : YouTubeCookieRotationStateStore {
+            override fun read() = previous
+            override fun write(state: YouTubeCookieRotationState) = error("No rotation should be attempted")
+        }
+        val rotator = YouTubeCookieRotator(
+            httpClientProvider = { error("No request should be attempted") },
+            nowMsProvider = { previous.lastRotatedAtMs + 899_999L },
+            stateStore = store
+        )
+        assertEquals(YouTubeCookieRotationOutcome.Throttled, rotator.rotateDetailed(validSession, ""))
+    }
+
 
     @Test
     fun restoresRotationIntervalFromSharedStateAcrossRotatorInstances() {
@@ -39,6 +61,34 @@ class YouTubeCookieRotatorTest {
         "SAPISID" to "sapisid-value",
         "APISID" to "apisid-value"
     )
+
+    @Test
+    fun rotatesAgainstTheYouTubeAccountsHostTheCookiesBelongTo() = runTest {
+        val requests = mutableListOf<Request>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests += chain.request()
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .header("Set-Cookie", "__Secure-1PSIDTS=rotated; Domain=.youtube.com; Path=/; Secure; HttpOnly")
+                .body(""")]}'[["identity.hfcr",600],["di",9]]""".toResponseBody())
+                .build()
+        }.build()
+        try {
+            val outcome = YouTubeCookieRotator(httpClientProvider = { client }).rotateDetailed(validSession, "")
+
+            assertEquals(YouTubeCookieRotationOutcome.Rotated(mapOf("__Secure-1PSIDTS" to "rotated")), outcome)
+            // 存档是 youtube.com 域的 cookie, 送去 accounts.google.com 实测固定回 401
+            val request = requests.single()
+            assertEquals("POST", request.method)
+            assertEquals("https://accounts.youtube.com/RotateCookies", request.url.toString())
+            assertEquals("https://accounts.youtube.com", request.header("Origin"))
+        } finally {
+            client.dispatcher.executorService.shutdown()
+        }
+    }
 
     @Test
     fun requiresBothASessionCookieAndABindingCookie() {
@@ -141,6 +191,7 @@ class YouTubeCookieRotatorTest {
     @Test
     fun throttlesRepeatRotationsButAlwaysAllowsTheFirstOne() {
         assertTrue(shouldRotateYouTubeCookies(lastRotatedAtMs = 0L, nowMs = 1_000L))
+        assertTrue(shouldRotateYouTubeCookies(lastRotatedAtMs = 90_000L, nowMs = 1_000L))
         assertFalse(shouldRotateYouTubeCookies(lastRotatedAtMs = 1_000L, nowMs = 30_000L))
         assertTrue(shouldRotateYouTubeCookies(lastRotatedAtMs = 1_000L, nowMs = 61_000L))
     }

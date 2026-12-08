@@ -23,12 +23,15 @@ package moe.ouom.neriplayer.platform.netease.api.client
  * Created: 2025/8/10
  */
 
+import androidx.annotation.VisibleForTesting
 import moe.ouom.neriplayer.platform.netease.api.crypto.NeteaseCrypto
 import moe.ouom.neriplayer.data.model.netease.crypto.CryptoMode
 import moe.ouom.neriplayer.data.model.encyclopedia.EncyclopediaArtistInfo
 import moe.ouom.neriplayer.platform.netease.api.request.buildNeteasePlaylistAddTracksParams
 import moe.ouom.neriplayer.platform.netease.api.request.buildNeteaseCloudParams
 import moe.ouom.neriplayer.platform.netease.api.request.buildNeteaseFollowedArtistsParams
+import moe.ouom.neriplayer.platform.netease.api.request.NeteaseScrobble
+import moe.ouom.neriplayer.platform.netease.api.request.NeteaseScrobbleIdentity
 import moe.ouom.neriplayer.common.json.JsonUtil.jsonQuote
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.network.http.awaitResponse
@@ -57,6 +60,7 @@ import java.security.SecureRandom
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 import moe.ouom.neriplayer.network.proxy.DynamicProxySelector
+import moe.ouom.neriplayer.network.proxy.NetworkDns
 
 internal fun mergeNeteaseRequestCookies(
     persistedCookies: Map<String, String>,
@@ -117,7 +121,22 @@ internal fun buildNeteaseRadarPlaylistMetadataParams(playlistId: Long): Map<Stri
     )
 }
 
+internal fun buildNeteaseSearchParams(
+    keyword: String,
+    limit: Int,
+    offset: Int,
+    type: Int
+): Map<String, Any> = linkedMapOf(
+    "s" to keyword,
+    "type" to type.toString(),
+    "limit" to limit.toString(),
+    "offset" to offset.toString(),
+    "total" to "true"
+)
+
 private const val NETEASE_MAIN_HOST = "music.163.com"
+private const val NETEASE_SEARCH_URL = "https://$NETEASE_MAIN_HOST/weapi/cloudsearch/get/web"
+private const val NETEASE_PC_SEARCH_URL = "https://interface.music.163.com/eapi/cloudsearch/pc"
 private const val NETEASE_REQUEST_OS = "pc"
 private const val NETEASE_REQUEST_APP_VERSION = "8.10.35"
 
@@ -183,11 +202,13 @@ internal class NeteaseRequestSession(
         }
     }
 
-    internal val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    internal var okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
         // use a dynamic ProxySelector so bypass can be toggled at runtime
+        .dns(NetworkDns)
         .proxySelector(DynamicProxySelector)
         .build()
+        private set
     internal val http1RetryClient: OkHttpClient = okHttpClient.newBuilder()
         .protocols(listOf(Protocol.HTTP_1_1))
         .build()
@@ -197,6 +218,11 @@ internal class NeteaseRequestSession(
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+
+    @VisibleForTesting
+    internal fun setOkHttpClientForTest(client: OkHttpClient) {
+        okHttpClient = client
+    }
 
     fun hasLogin(): Boolean = synchronized(cookieLock) {
         !persistedCookies["MUSIC_U"].isNullOrBlank()
@@ -384,9 +410,12 @@ internal class NeteaseRequestSessionStore {
     }
 }
 
-class NeteaseClient(
-    private val commentCheckToken: suspend () -> String
+class NeteaseClient internal constructor(
+    private val commentCheckToken: suspend () -> String,
+    private val sessionStore: NeteaseRequestSessionStore = NeteaseRequestSessionStore()
 ) {
+    constructor(commentCheckToken: suspend () -> String) : this(commentCheckToken, NeteaseRequestSessionStore())
+
     private companion object {
         const val MAX_RESPONSE_BYTES = 4L * 1024L * 1024L
 
@@ -396,8 +425,10 @@ class NeteaseClient(
 
     }
 
-    private val sessionStore = NeteaseRequestSessionStore()
     private val neteaseMainUrl = "https://$NETEASE_MAIN_HOST/".toHttpUrl()
+
+    @VisibleForTesting
+    internal fun sessionStoreForTest(): NeteaseRequestSessionStore = sessionStore
 
     fun evictConnections() {
         sessionStore.currentSession().okHttpClient.connectionPool.evictAll()
@@ -696,45 +727,6 @@ class NeteaseClient(
         return request(url, params, CryptoMode.LINUX, "POST", usePersistedCookies)
     }
 
-    // 认证相关
-    @Throws(IOException::class)
-    fun loginByPhone(phone: String, password: String, countryCode: Int = 86, remember: Boolean = true): String {
-        val params = mutableMapOf<String, Any>(
-            "phone" to phone,
-            "countrycode" to countryCode,
-            "remember" to remember.toString(),
-            "password" to NeteaseCrypto.md5Hex(password),
-            "type" to "1"
-        )
-        return callEApi("/w/login/cellphone", params, usePersistedCookies = false)
-    }
-
-    @Throws(IOException::class)
-    fun sendCaptcha(phone: String, ctcode: Int = 86): String {
-        val url = "https://interface.music.163.com/weapi/sms/captcha/sent"
-        val params = mapOf("cellphone" to phone, "ctcode" to ctcode.toString())
-        return request(url, params, CryptoMode.WEAPI, "POST", usePersistedCookies = false)
-    }
-
-    @Throws(IOException::class)
-    fun verifyCaptcha(phone: String, captcha: String, ctcode: Int = 86): String {
-        val url = "https://interface.music.163.com/weapi/sms/captcha/verify"
-        val params = mapOf("cellphone" to phone, "captcha" to captcha, "ctcode" to ctcode.toString())
-        return request(url, params, CryptoMode.WEAPI, "POST", usePersistedCookies = false)
-    }
-
-    @Throws(IOException::class)
-    fun loginByCaptcha(phone: String, captcha: String, ctcode: Int = 86, remember: Boolean = true): String {
-        val params = mutableMapOf<String, Any>(
-            "phone" to phone,
-            "countrycode" to ctcode.toString(),
-            "remember" to remember.toString(),
-            "type" to "1",
-            "captcha" to captcha
-        )
-        return callEApi("/w/login/cellphone", params, usePersistedCookies = false)
-    }
-
     // 业务接口
     @Throws(IOException::class)
     fun getRecommendedPlaylists(
@@ -796,6 +788,7 @@ class NeteaseClient(
         return callWeApi("/playlist/list", params, usePersistedCookies = usePersistedCookies)
     }
 
+    /** 海外出口返回的加密结果会在这里解开，调用方拿到的始终是明文结构；网页搜索要求登录时改走 PC 端搜索 */
     @Throws(IOException::class)
     fun searchSongs(
         keyword: String,
@@ -804,17 +797,18 @@ class NeteaseClient(
         type: Int = 1,
         usePersistedCookies: Boolean = true
     ): String {
-        val url = "https://music.163.com/weapi/cloudsearch/get/web"
-        val params = mutableMapOf<String, Any>(
-            "s" to keyword,
-            "type" to type.toString(),
-            "limit" to limit.toString(),
-            "offset" to offset.toString(),
-            "total" to "true"
+        val params = buildNeteaseSearchParams(keyword, limit, offset, type)
+        val web = decodeNeteaseAbroadSearchResponse(
+            request(NETEASE_SEARCH_URL, params, CryptoMode.WEAPI, "POST", usePersistedCookies)
         )
-        return request(url, params, CryptoMode.WEAPI, "POST", usePersistedCookies = usePersistedCookies)
+        if (!isNeteaseWebSearchLoginRequired(web)) return web
+        return decodeNeteaseAbroadSearchResponse(
+            request(NETEASE_PC_SEARCH_URL, params, CryptoMode.EAPI, "POST", usePersistedCookies)
+        )
     }
 
+    /** 业务码非 200 时抛出 [NeteaseApiException]，避免风控、限流被当成“没有结果” */
+    @Throws(IOException::class)
     suspend fun searchSongsCancellable(
         keyword: String,
         limit: Int = 30,
@@ -822,21 +816,15 @@ class NeteaseClient(
         type: Int = 1,
         usePersistedCookies: Boolean = true
     ): String {
-        val url = "https://music.163.com/weapi/cloudsearch/get/web"
-        val params = mutableMapOf<String, Any>(
-            "s" to keyword,
-            "type" to type.toString(),
-            "limit" to limit.toString(),
-            "offset" to offset.toString(),
-            "total" to "true"
+        val params = buildNeteaseSearchParams(keyword, limit, offset, type)
+        val web = decodeNeteaseAbroadSearchResponse(
+            requestCancellable(NETEASE_SEARCH_URL, params, CryptoMode.WEAPI, "POST", usePersistedCookies)
         )
-        return requestCancellable(
-            url = url,
-            params = params,
-            mode = CryptoMode.WEAPI,
-            method = "POST",
-            usePersistedCookies = usePersistedCookies
+        val decoded = if (!isNeteaseWebSearchLoginRequired(web)) web else decodeNeteaseAbroadSearchResponse(
+            requestCancellable(NETEASE_PC_SEARCH_URL, params, CryptoMode.EAPI, "POST", usePersistedCookies)
         )
+        neteaseApiFailureOrNull(JSONObject(decoded))?.let { throw it }
+        return decoded
     }
 
     /**
@@ -1421,6 +1409,33 @@ class NeteaseClient(
         )
     }
 
+    private val scrobbleUploader = NeteaseScrobbleUploader()
+
+    /**
+     * 听歌打卡，计入网易云的最近播放与听歌排行。
+     * 未登录时直接跳过；未被接收只抛出异常交给调用方记录，不能当作登录失效处理。
+     * durationSec 未知时传 0；completed 表示自然播完而不是中途切走；
+     * deviceName 是本机名称，网易云的播放记录按它显示设备。
+     */
+    @Throws(IOException::class)
+    suspend fun scrobbleSongCancellable(
+        songId: Long,
+        listenedSec: Long,
+        durationSec: Long,
+        completed: Boolean,
+        deviceName: String
+    ) {
+        val session = sessionStore.currentSession()
+        val musicU = session.persistedCookiesSnapshot()["MUSIC_U"]?.takeIf { it.isNotBlank() } ?: return
+        withContext(Dispatchers.IO) { ensureWeapiSessionIfNeeded(session, CryptoMode.WEAPI, usePersistedCookies = true) }
+        val identity = NeteaseScrobbleIdentity(musicU, session.requestCookiesForUrl(neteaseMainUrl), deviceName)
+        // Cookie 必须与加密元数据里的设备配置一致，不能让会话 CookieJar 混进网页端的 os=pc / appver
+        val client = session.okHttpClient.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+        scrobbleUploader.upload(identity, NeteaseScrobble(songId, listenedSec, durationSec, completed)) { request ->
+            executeRequestCancellable(client, request)
+        }
+    }
+
     /**
      * 获取当前登录用户的"最近播放"云端听歌记录。
      *
@@ -1759,5 +1774,73 @@ class NeteaseClient(
             mode = CryptoMode.API,
             method = "GET",
         )
+    }
+
+    /**
+     * 心动模式（playmode/intelligence/list）下一首推荐。
+     *
+     * 走 **eapi** 加密：官方 `createOption(query)` 未指定 crypto，Enhanced 默认
+     * `APP_CONF.encrypt = true`，因此该接口实际以 eapi 发出。
+     *
+     * - 路径推导：NCM 客户端在 eapi 模式下把 `/api/xxx` 改写为 `/eapi/` + `uri.substr(5)`，
+     *   即 `/api/playmode/intelligence/list` -> `/eapi/playmode/intelligence/list`。
+     *   [callEApi] 会自动补 `/eapi` 前缀，所以这里必须传 `"/playmode/intelligence/list"`；
+     *   加密 uri 由 [NeteaseCrypto.eApiEncrypt] 内部再把 `/eapi` 换回 `/api` 参与签名，两端才对得上。
+     * - 为什么不能用 `CryptoMode.API` 明文：官方接口对 api 模式有额外校验。
+     * - 为什么不能用 `callWeApi`：该接口不走 weapi。
+     * - 为什么不能明文 POST `/eapi/...`：实测不加密直接 POST 只返回空 body，eapi 必须正确加密。
+     *
+     * 匿名请求返回 code=301，由解析层识别为「需要登录」，不视为错误。
+     * 与 [getSongDownloadUrl] / [getLyricNew] 保持一致：已登录却拿到 301 时先预热会话再重试一次。
+     */
+    suspend fun getPlaymodeIntelligenceListCancellable(
+        songId: Long,
+        playlistId: Long,
+        startMusicId: Long,
+        count: Int = 1,
+    ): String {
+        require(songId > 0L) { "songId 必须为正数" }
+        // 红线：只接受真实红心歌单 id；0 仅是匿名探测用的占位值，生产环境不得使用
+        require(playlistId > 0L) { "playlistId 必须是真实红心歌单 id，不得用 0 占位" }
+        require(count in 1..10) { "count 必须在 1..10 之间" }
+        val params = mapOf(
+            "songId" to songId.toString(),
+            "type" to "fromPlayOne",
+            "playlistId" to playlistId.toString(),
+            "startMusicId" to startMusicId.toString(),
+            "count" to count.toString(),
+        )
+        // 走可取消通道：阻塞版 `callEApi` 在调用方已经取消后仍会等到 IO 超时，
+        // 心动模式切歌频繁，旧请求挂着会占住连接池。
+        suspend fun call(usePersistedCookies: Boolean): String = requestCancellable(
+            url = "https://interface.music.163.com/eapi/playmode/intelligence/list",
+            params = params,
+            mode = CryptoMode.EAPI,
+            method = "POST",
+            usePersistedCookies = usePersistedCookies,
+            retryHttp1OnStreamReset = true,
+        )
+
+        val preferPersistedCookies = hasLogin()
+        var resp = call(usePersistedCookies = preferPersistedCookies)
+        return try {
+            val code = JSONObject(resp).optInt("code", -1)
+            if (code == 301 && hasLogin()) {
+                // 预热是阻塞调用，放到 IO 调度器上：调用方取消时不会再让它把线程占到超时
+                try {
+                    withContext(Dispatchers.IO) { ensureWeapiSession() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                }
+                resp = call(usePersistedCookies = true)
+            }
+            resp
+        } catch (cancelled: CancellationException) {
+            // 取消必须继续向上传播，否则会被当成一次普通的官方失败，污染熔断状态
+            throw cancelled
+        } catch (_: Exception) {
+            resp
+        }
     }
 }

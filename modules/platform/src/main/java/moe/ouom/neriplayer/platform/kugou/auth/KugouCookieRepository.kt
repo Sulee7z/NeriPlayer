@@ -70,7 +70,7 @@ class KugouCookieRepository(private val context: Context) : PlatformCookieReposi
     override fun getAuthHealthOnce(): SavedCookieAuthHealth = _authHealthFlow.value
 
     override fun saveCookies(cookies: Map<String, String>) {
-        val normalized = sanitizePlatformCookies(cookies)
+        val normalized = moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.kugou(cookies)
         encryptedPrefs.commitPlatformMutation {
             putString(KEY_KUGOU_AUTH_BUNDLE, encode(normalized))
         }
@@ -90,7 +90,7 @@ class KugouCookieRepository(private val context: Context) : PlatformCookieReposi
     }
 
     private fun evaluateHealth(cookies: Map<String, String>): SavedCookieAuthHealth {
-        val state = if (cookies.isNotEmpty()) {
+        val state = if (moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasKugou(cookies)) {
             SavedCookieAuthState.Valid
         } else {
             SavedCookieAuthState.Missing
@@ -114,7 +114,7 @@ class KugouCookieRepository(private val context: Context) : PlatformCookieReposi
                 val key = keys.next()
                 out[key] = root.optString(key, "")
             }
-            out
+            moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.kugou(out)
         }.getOrDefault(emptyMap())
     }
 

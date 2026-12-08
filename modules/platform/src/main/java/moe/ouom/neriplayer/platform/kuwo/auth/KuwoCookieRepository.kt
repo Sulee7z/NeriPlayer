@@ -90,7 +90,7 @@ class KuwoCookieRepository(private val context: Context) : PlatformCookieReposit
     }
 
     private fun evaluateHealth(cookies: Map<String, String>): SavedCookieAuthHealth {
-        val state = if (cookies.isNotEmpty()) {
+        val state = if (moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasKuwo(cookies)) {
             SavedCookieAuthState.Valid
         } else {
             SavedCookieAuthState.Missing

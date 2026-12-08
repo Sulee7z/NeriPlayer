@@ -86,6 +86,17 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.Feedback
+import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VpnKeyOff
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
@@ -104,7 +115,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import moe.ouom.neriplayer.ui.theme.ContinuousRoundedCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 /** Per-setting symbol on its own hue; makes each row recognizable at a glance in clean style. */
 internal data class SettingGlyph(val icon: ImageVector, val tint: Color)
@@ -139,6 +150,10 @@ internal fun settingGlyphFor(key: String): SettingGlyph? = when (key) {
     "playback_service_idle_shutdown_minutes" -> g(Icons.Rounded.PowerSettingsNew, Red)
     "prefer_high_refresh_rate" -> g(Icons.Rounded.Speed, Orange)
     "always_record_logs_enabled" -> g(Icons.Rounded.BugReport, Graphite)
+    // app updates
+    "app_update_check_enabled" -> g(Icons.Rounded.SystemUpdate, Green)
+    "app_update_channel" -> g(Icons.Rounded.Layers, Indigo)
+    "app_update_delta_enabled" -> g(Icons.Rounded.Compress, Teal)
     "internationalization_enabled", "internationalization" -> g(Icons.Rounded.Language, Teal)
     "language" -> g(Icons.Rounded.Translate, Blue)
     "youtube_enabled" -> g(Icons.Rounded.SmartDisplay, Red)
@@ -215,6 +230,7 @@ internal fun settingGlyphFor(key: String): SettingGlyph? = when (key) {
     "coherent_feedback_enabled" -> g(Icons.Rounded.TouchApp, Orange)
     "predictive_back_preview_enabled" -> g(Icons.Rounded.SwipeLeft, Blue)
     "liquid_glass_enabled" -> g(Icons.Rounded.WaterDrop, Cyan)
+    "enhanced_visual_effects_enabled" -> g(Icons.Rounded.AutoAwesome, Pink)
     "advanced_blur_enabled" -> g(Icons.Rounded.BlurOn, Indigo)
     "enhanced_advanced_blur_enabled" -> g(Icons.Rounded.BlurCircular, Purple)
     "enhanced_advanced_blur_radius_dp" -> g(Icons.Rounded.BlurLinear, Purple)
@@ -242,6 +258,8 @@ internal fun settingGlyphFor(key: String): SettingGlyph? = when (key) {
     "netease_login" -> g(Icons.Rounded.MusicNote, Red)
     "bili_login" -> g(Icons.Rounded.LiveTv, Pink)
     "youtube_login" -> g(Icons.Rounded.SmartDisplay, Red)
+    "netease_play_history_sync_enabled" -> g(Icons.Rounded.History, Red)
+    "bili_play_history_sync_enabled" -> g(Icons.Rounded.History, Pink)
     "playlist_export" -> g(Icons.Rounded.IosShare, Blue)
     "playlist_import" -> g(Icons.Rounded.FileDownload, Green)
     "config_export" -> g(Icons.Rounded.Upload, Blue)
@@ -255,6 +273,15 @@ internal fun settingGlyphFor(key: String): SettingGlyph? = when (key) {
     "listen_together_server" -> g(Icons.Rounded.Dns, Teal)
     "listen_together_nickname" -> g(Icons.Rounded.Badge, Orange)
     "about_debug" -> g(Icons.Rounded.BugReport, Graphite)
+    "about_version" -> g(Icons.Rounded.Update, Graphite)
+    "about_update" -> g(Icons.Rounded.SystemUpdate, Green)
+    "about_build_uuid" -> g(Icons.Rounded.Fingerprint, Indigo)
+    "about_build_time" -> g(Icons.Rounded.Schedule, Orange)
+    "about_source_code" -> g(Icons.Rounded.Code, Slate)
+    "about_releases" -> g(Icons.Rounded.NewReleases, Blue)
+    "about_issues" -> g(Icons.Rounded.Feedback, Red)
+    "about_license" -> g(Icons.Rounded.Gavel, Teal)
+    "about_third_party" -> g(Icons.Rounded.Description, Mint)
     else -> null
 }
 
@@ -271,7 +298,7 @@ internal fun SettingGlyphTile(
     Box(
         modifier = modifier
             .size(size)
-            .clip(ContinuousRoundedCornerShape(size * 0.28f))
+            .clip(RoundedCornerShape(size * 0.28f))
             .background(glyph.tint),
         contentAlignment = Alignment.Center
     ) {

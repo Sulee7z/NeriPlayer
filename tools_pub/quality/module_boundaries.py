@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import sys
 
+import module_graph
+
 
 PROJECT_REFERENCE = re.compile(r'project\("(:[\w:-]+)"\)')
 CONFIGURED_PROJECT_REFERENCE = re.compile(
@@ -75,6 +77,7 @@ LIBRARY_OWNED_FAMILIES = (
 )
 MODEL_MODULE = ":model"
 ALLOWED_DEPENDENCIES = {
+    ":ltwlan": {":common", MODEL_MODULE},
     ":common": set(),
     ":native": set(),
     ":network": {":common"},
@@ -94,7 +97,7 @@ ALLOWED_DEPENDENCIES = {
         ":platform", ":common", ":database", ":download:logic", ":local", ":lyrics", MODEL_MODULE, ":network",
     },
     ":playback:runtime": {
-        ":platform", ":common", ":database", ":listentogether", ":local", ":lyrics", MODEL_MODULE,
+        ":platform", ":common", ":database", ":listentogether", ":ltwlan", ":local", ":lyrics", MODEL_MODULE,
         ":network", ":native", ":playback:logic", ":sync",
     },
 }
@@ -111,6 +114,7 @@ LEGACY_MODEL_TYPES = {
 LEGACY_MODEL_TYPES.add("moe.ouom.neriplayer.ui.viewmodel.playlist.BiliVideoItem")
 LEGACY_MODEL_TYPES.add("moe.ouom.neriplayer.data.sync.model.SyncCausalToken")
 PACKAGE_OWNERS = {
+    "moe.ouom.neriplayer.lanltw": ":ltwlan",
     **{f"moe.ouom.neriplayer.platform.{platform}.api": ":platform"
        for platform in ("bilibili", "netease", "youtube")},
     "moe.ouom.neriplayer.platform.lyrics.api": ":platform",
@@ -555,7 +559,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
-    errors = verify(args.root)
+    errors = verify(args.root) + module_graph.check(args.root)
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:

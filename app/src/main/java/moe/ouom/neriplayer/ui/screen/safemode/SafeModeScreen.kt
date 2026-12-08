@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import moe.ouom.neriplayer.ui.component.overlay.DensityScaledAlertDialog as AlertDialog
+import moe.ouom.neriplayer.ui.component.overlay.DialogActionTextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,6 +55,7 @@ import moe.ouom.neriplayer.ui.feedback.showNeriSnackbar
 import moe.ouom.neriplayer.ui.util.ClipboardCopyResult
 import moe.ouom.neriplayer.ui.util.copyPlainTextSafely
 import moe.ouom.neriplayer.R as AppR
+import moe.ouom.neriplayer.util.platform.tryLaunch
 
 @Composable
 fun SafeModeScreen(
@@ -121,7 +123,7 @@ fun SafeModeScreen(
             title = { Text(stringResource(AppR.string.safe_mode_reset_login_confirm_title)) },
             text = { Text(stringResource(AppR.string.safe_mode_reset_login_confirm_message)) },
             confirmButton = {
-                TextButton(
+                DialogActionTextButton(
                     enabled = !busy,
                     onClick = {
                         scope.launch {
@@ -166,7 +168,7 @@ fun SafeModeScreen(
             title = { Text(stringResource(AppR.string.safe_mode_reset_settings_confirm_title)) },
             text = { Text(stringResource(AppR.string.safe_mode_reset_settings_confirm_message)) },
             confirmButton = {
-                TextButton(
+                DialogActionTextButton(
                     enabled = !busy,
                     onClick = {
                         scope.launch {
@@ -258,7 +260,10 @@ fun SafeModeScreen(
                         onExport = {
                             val currentReport = report ?: return@CrashLogPreviewCard
                             exportReport = currentReport
-                            exportLauncher.launch(currentReport.file.name)
+                            if (!exportLauncher.tryLaunch(currentReport.file.name)) {
+                                exportReport = null
+                                showMessage(composeResources.getString(CoreCommonR.string.error_no_app_for_action))
+                            }
                         }
                     )
                 }

@@ -1,10 +1,10 @@
 package moe.ouom.neriplayer.core.download.storage
 
+import moe.ouom.neriplayer.data.model.youtube.music.YouTubeContentLabel
 import moe.ouom.neriplayer.core.download.storage.metadata.serialization.toJson
 import moe.ouom.neriplayer.data.identity.stableKey
 
 import moe.ouom.neriplayer.data.model.music.MusicPlatform
-import moe.ouom.neriplayer.core.download.ManagedDownloadStorage
 import moe.ouom.neriplayer.data.model.download.ManagedDownloadRestorableMetadata
 import moe.ouom.neriplayer.core.download.storage.metadata.codec.ManagedDownloadedAudioMetadataDecoder
 import moe.ouom.neriplayer.data.model.stableKey
@@ -13,15 +13,18 @@ import moe.ouom.neriplayer.data.model.SongItem
 import org.json.JSONArray
 import org.json.JSONObject
 import moe.ouom.neriplayer.data.model.download.DownloadedAudioMetadata
+import moe.ouom.neriplayer.core.download.PendingDownloadQueueEntry
+import moe.ouom.neriplayer.core.download.StoredEntry
+import moe.ouom.neriplayer.core.download.WorkingResumeFingerprint
 
 internal object ManagedDownloadStorageJsonCodec {
-    fun storedEntriesToJsonArray(entries: List<ManagedDownloadStorage.StoredEntry>): JSONArray {
+    fun storedEntriesToJsonArray(entries: List<StoredEntry>): JSONArray {
         return JSONArray().also { jsonArray ->
             entries.forEach { entry -> jsonArray.put(entry.toJson()) }
         }
     }
 
-    fun storedEntriesFromJsonArray(jsonArray: JSONArray?): List<ManagedDownloadStorage.StoredEntry> {
+    fun storedEntriesFromJsonArray(jsonArray: JSONArray?): List<StoredEntry> {
         if (jsonArray == null) return emptyList()
         return buildList(jsonArray.length()) {
             for (index in 0 until jsonArray.length()) {
@@ -44,7 +47,7 @@ internal object ManagedDownloadStorageJsonCodec {
 
     fun workingResumeMetadataToJson(
         song: SongItem,
-        fingerprint: ManagedDownloadStorage.WorkingResumeFingerprint? = null,
+        fingerprint: WorkingResumeFingerprint? = null,
         operationId: String? = null
     ): JSONObject {
         return song.toWorkingResumeMetadataJson().apply {
@@ -59,7 +62,7 @@ internal object ManagedDownloadStorageJsonCodec {
         return JSONObject(rawJson).toWorkingResumeMetadataSong()
     }
 
-    fun workingResumeFingerprintFromJson(rawJson: String): ManagedDownloadStorage.WorkingResumeFingerprint? {
+    fun workingResumeFingerprintFromJson(rawJson: String): WorkingResumeFingerprint? {
         return JSONObject(rawJson)
             .optJSONObject("resumeFingerprint")
             ?.toWorkingResumeFingerprint()
@@ -72,7 +75,7 @@ internal object ManagedDownloadStorageJsonCodec {
 
     fun mergeWorkingResumeFingerprint(
         rawJson: String?,
-        fingerprint: ManagedDownloadStorage.WorkingResumeFingerprint?
+        fingerprint: WorkingResumeFingerprint?
     ): JSONObject {
         val root = rawJson
             ?.takeIf(String::isNotBlank)
@@ -86,7 +89,7 @@ internal object ManagedDownloadStorageJsonCodec {
     }
 
     fun serializePendingDownloadQueuePayload(
-        entries: List<ManagedDownloadStorage.PendingDownloadQueueEntry>,
+        entries: List<PendingDownloadQueueEntry>,
         updatedAtMs: Long
     ): String {
         return JSONObject().apply {
@@ -96,7 +99,7 @@ internal object ManagedDownloadStorageJsonCodec {
                 "entries",
                 JSONArray().also { entriesArray ->
                     entries
-                        .sortedBy(ManagedDownloadStorage.PendingDownloadQueueEntry::order)
+                        .sortedBy(PendingDownloadQueueEntry::order)
                         .forEach { entry ->
                             entriesArray.put(entry.toPendingDownloadQueueJson())
                         }
@@ -107,18 +110,18 @@ internal object ManagedDownloadStorageJsonCodec {
 
     fun parsePendingDownloadQueuePayload(
         rawJson: String
-    ): List<ManagedDownloadStorage.PendingDownloadQueueEntry> {
+    ): List<PendingDownloadQueueEntry> {
         val root = JSONObject(rawJson)
         val entries = root.optJSONArray("entries") ?: return emptyList()
-        val restoredEntries = mutableListOf<ManagedDownloadStorage.PendingDownloadQueueEntry>()
+        val restoredEntries = mutableListOf<PendingDownloadQueueEntry>()
         for (index in 0 until entries.length()) {
             entries.optJSONObject(index)
                 ?.toPendingDownloadQueueEntry()
                 ?.let(restoredEntries::add)
         }
         return restoredEntries
-            .sortedBy(ManagedDownloadStorage.PendingDownloadQueueEntry::order)
-            .distinctBy(ManagedDownloadStorage.PendingDownloadQueueEntry::stableKey)
+            .sortedBy(PendingDownloadQueueEntry::order)
+            .distinctBy(PendingDownloadQueueEntry::stableKey)
             .mapIndexed { index, entry -> entry.copy(order = index) }
     }
 
@@ -153,11 +156,11 @@ internal object ManagedDownloadStorageJsonCodec {
         }
     }
 
-    fun storedEntryToJson(entry: ManagedDownloadStorage.StoredEntry): JSONObject = entry.toJson()
+    fun storedEntryToJson(entry: StoredEntry): JSONObject = entry.toJson()
 
-    fun storedEntryFromJson(root: JSONObject): ManagedDownloadStorage.StoredEntry? = root.toStoredEntry()
+    fun storedEntryFromJson(root: JSONObject): StoredEntry? = root.toStoredEntry()
 
-    private fun ManagedDownloadStorage.StoredEntry.toJson(): JSONObject {
+    private fun StoredEntry.toJson(): JSONObject {
         return JSONObject().apply {
             put("name", name)
             put("reference", reference)
@@ -170,11 +173,11 @@ internal object ManagedDownloadStorageJsonCodec {
         }
     }
 
-    private fun JSONObject.toStoredEntry(): ManagedDownloadStorage.StoredEntry? {
+    private fun JSONObject.toStoredEntry(): StoredEntry? {
         val name = optString("name").takeIf(String::isNotBlank) ?: return null
         val reference = optString("reference").takeIf(String::isNotBlank) ?: return null
         val mediaUri = optString("mediaUri").takeIf(String::isNotBlank) ?: reference
-        return ManagedDownloadStorage.StoredEntry(
+        return StoredEntry(
             name = name,
             reference = reference,
             mediaUri = mediaUri,
@@ -216,6 +219,7 @@ internal object ManagedDownloadStorageJsonCodec {
             put("channelId", channelId)
             put("audioId", audioId)
             put("subAudioId", subAudioId)
+            put("youtubeContentLabel", youtubeContentLabel?.name)
             put("playlistContextId", playlistContextId)
             put("coverPath", coverPath)
             put("lyricPath", lyricPath)
@@ -300,6 +304,7 @@ internal object ManagedDownloadStorageJsonCodec {
             put("channelId", channelId)
             put("audioId", audioId)
             put("subAudioId", subAudioId)
+            put("youtubeContentLabel", youtubeContentLabel?.name)
             put("playlistContextId", playlistContextId)
             put("logicalCreatedAtMs", logicalCreatedAtMs)
             put("createdAtSource", createdAtSource)
@@ -323,7 +328,7 @@ internal object ManagedDownloadStorageJsonCodec {
         }
     }
 
-    private fun ManagedDownloadStorage.WorkingResumeFingerprint.toJson(): JSONObject? {
+    private fun WorkingResumeFingerprint.toJson(): JSONObject? {
         val normalizedExpectedLength = expectedContentLength?.takeIf { it > 0L }
         if (
             sourceUrl.isNullOrBlank() &&
@@ -341,10 +346,10 @@ internal object ManagedDownloadStorageJsonCodec {
         }
     }
 
-    private fun JSONObject.toWorkingResumeFingerprint(): ManagedDownloadStorage.WorkingResumeFingerprint? {
+    private fun JSONObject.toWorkingResumeFingerprint(): WorkingResumeFingerprint? {
         val expectedLength = optLong("expectedContentLength")
             .takeIf { has("expectedContentLength") && it > 0L }
-        val fingerprint = ManagedDownloadStorage.WorkingResumeFingerprint(
+        val fingerprint = WorkingResumeFingerprint(
             sourceUrl = optString("sourceUrl").takeIf(String::isNotBlank),
             etag = optString("etag").takeIf(String::isNotBlank),
             lastModified = optString("lastModified").takeIf(String::isNotBlank),
@@ -395,6 +400,7 @@ internal object ManagedDownloadStorageJsonCodec {
             channelId = optPresentString("channelId"),
             audioId = optPresentString("audioId"),
             subAudioId = optPresentString("subAudioId"),
+            youtubeContentLabel = YouTubeContentLabel.fromName(optPresentString("youtubeContentLabel")),
             playlistContextId = optPresentString("playlistContextId"),
             logicalCreatedAtMs = optLong("logicalCreatedAtMs")
                 .takeIf { has("logicalCreatedAtMs") && it > 0L },
@@ -408,10 +414,10 @@ internal object ManagedDownloadStorageJsonCodec {
         )
     }
 
-    private fun JSONObject.toPendingDownloadQueueEntry(): ManagedDownloadStorage.PendingDownloadQueueEntry? {
+    private fun JSONObject.toPendingDownloadQueueEntry(): PendingDownloadQueueEntry? {
         val song = optJSONObject("song")?.toWorkingResumeMetadataSong() ?: return null
         val stableKey = song.stableKey()
-        return ManagedDownloadStorage.PendingDownloadQueueEntry(
+        return PendingDownloadQueueEntry(
             stableKey = stableKey,
             song = song,
             order = optInt("order", Int.MAX_VALUE),
@@ -425,7 +431,7 @@ internal object ManagedDownloadStorageJsonCodec {
         )
     }
 
-    private fun ManagedDownloadStorage.PendingDownloadQueueEntry.toPendingDownloadQueueJson(): JSONObject {
+    private fun PendingDownloadQueueEntry.toPendingDownloadQueueJson(): JSONObject {
         return JSONObject().apply {
             put("stableKey", stableKey)
             put("order", order)

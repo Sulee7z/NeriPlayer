@@ -1,4 +1,4 @@
-[English](./README_EN.md) | [中文](./README.md)
+[English](./README_EN.md) | [中文](./README.md) | [Türkçe](./README_TR.md)
 
 <h1 align="center">NeriPlayer (音理音理!)</h1>
 
@@ -12,8 +12,8 @@
   <a href="https://github.com/cwuom/NeriPlayer/releases">
     <img alt="Downloads" src="https://img.shields.io/github/downloads/cwuom/NeriPlayer/total?style=social" />
   </a>
-  <a href="https://github.com/cwuom/NeriPlayer/releases">
-    <img alt="Release" src="https://img.shields.io/github/v/release/cwuom/NeriPlayer?include_prereleases&label=Release" />
+  <a href="https://github.com/cwuom/NeriPlayer/releases/latest">
+    <img alt="Stable release" src="https://img.shields.io/github/v/release/cwuom/NeriPlayer?label=Release" />
   </a>
   <img alt="Android 9+" src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" />
   <a href="https://t.me/ouom_pub">
@@ -40,6 +40,8 @@
 🛠️ <strong>Active development / 持续迭代中</strong>
 
 <a href="https://trendshift.io/repositories/23906" target="_blank"><img src="https://trendshift.io/api/badge/repositories/23906" alt="cwuom%2FNeriPlayer | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+<a href="https://trendshift.io/repositories/23906?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-23906" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/23906/daily?language=Kotlin" alt="cwuom%2FNeriPlayer | Trendshift" width="250" height="55"/></a>
+<a href="https://trendshift.io/repositories/23906?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-23906" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/23906/weekly?language=Kotlin" alt="cwuom%2FNeriPlayer | Trendshift" width="250" height="55"/></a>
 
 </div>
 
@@ -53,7 +55,7 @@
 >
 > 项目不提供媒体内容、密钥、规避付费 / DRM / 地区限制的方案，也不提供公共云端曲库、媒体代理或再分发服务。
 >
-> 在线功能依赖你在第三方平台上的账号授权，会员或受限内容须遵循原平台规则。文档中的 YouTube Music 能力仅涉及账号会话、播放兼容与错误恢复。
+> YouTube Music 支持游客浏览、搜索和播放所选地区的公开内容。个人媒体库需要账号授权，会员或受限内容须遵循原平台规则。
 >
 > 本项目及维护者不接受任何形式的赞助、捐赠或商业资助。
 
@@ -77,19 +79,19 @@
 | :--- | :--- |
 | **多源在线与自建库** | 网易云音乐、Bilibili、YouTube Music、本地音频与 Navidrome / OpenSubsonic（预览版）共用一个播放队列 |
 | **歌词** | LRC / YRC / TTML 逐行与逐字歌词、Bilibili CC 字幕、翻译音译、多源匹配；支持悬浮窗、状态栏、蓝牙 / 车载与系统级输出 |
-| **音频与视觉** | Media3 引擎、自研 DSP、10 段 EQ、AutoEQ、32-bit 输出、USB 独占；Material You 与 Clean 主题、流体背景、桌面小组件、启动器快捷方式 |
+| **音频与视觉** | Media3 引擎、自研 DSP、10 段 EQ、AutoEQ、32-bit 输出、USB 独占、DLNA / UPnP 投送；Material You 与 Clean 主题、流体背景、桌面小组件、启动器快捷方式 |
 | **本地优先与自有同步** | 数据默认保存在本地；可选把元数据同步到你自己的 GitHub 仓库或 WebDAV |
 | **可恢复运行** | 脱机模式、安全模式、JVM / Native 崩溃日志、ANR 记录与调试探针 |
 
 ## 项目简介 / About
 
-NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放器，把 **网易云音乐**、**Bilibili**、**YouTube Music**、**自建音乐服务器** 与 **本地音乐** 整合进统一的播放与管理体验。本地播放无需任何账号，在线功能使用你在对应平台上的账号授权。
+NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放器，把 **网易云音乐**、**Bilibili**、**YouTube Music**、**自建音乐服务器** 与 **本地音乐** 整合进统一的播放与管理体验。本地播放和 YouTube Music 公开内容支持免登录使用，访问个人媒体库需要登录对应平台。
 
 - **自建音乐服务器（预览版）**：连接 Navidrome / OpenSubsonic，在“资源库 → 音乐服务器”浏览与搜索专辑、单曲、歌手，复用现有播放器、封面与歌词，支持本地收藏、歌单与原文件离线下载（见[连接音乐服务器](#连接音乐服务器)）。
 - **本地优先**：缓存、下载文件、歌单、历史记录、设置与授权信息保存在设备本地。
 - **可选同步**：歌单、收藏、最近播放与播放统计可同步到你自己的 GitHub 仓库（应用内新建时默认私有）或 WebDAV。
 - **数据自持**：同步数据只写入你控制的远端，不经过维护者服务器。
-- **账号安全**：为避免触发第三方平台的风控，NeriPlayer 不向第三方平台回写播放历史和统计。
+- **账号安全**：默认不向第三方平台回写播放历史和统计；需要平台听歌排行或观看历史时，可在“设置 → 第三方平台登录”单独开启网易云 / Bilibili 的播放记录同步。
 
 > 💡 **三者相互独立**
 >
@@ -109,7 +111,7 @@ NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放
 3. 打开“资源库 → 音乐服务器”，选择配置后浏览或搜索专辑、单曲、歌手，点击歌手查看其专辑。
 4. 切换分类时保留关键词，专辑内搜索只筛选当前专辑。
 5. 点击歌曲播放，或收藏、加入队列、加入本地歌单。
-6. 歌词优先读取服务端结构化歌词，不支持时使用标准歌词接口。
+6. 歌词优先读取服务端结构化歌词，不支持时使用标准歌词接口；服务端歌词缺失时复用本地歌曲的在线歌词匹配，保留手动编辑、显式清空和歌词源偏好，匹配结果仅用于客户端，不写回服务器文件。
 7. 长按歌曲或多选后点击“下载到本地”，服务器允许时按原文件格式保存，进度与重试由下载管理负责。
 8. 下载完成后可在本地音乐的“已下载”中播放，断网或移除服务器配置后仍可使用。
 
@@ -135,8 +137,9 @@ NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放
 - **多源与本地播放**：网易云音乐、Bilibili、YouTube Music 与本地音频共用一个播放队列。
 - **播放兜底**：网易云音乐不可播时先降音质；开启兜底后按歌名、歌手与时长匹配 Bilibili 候选，连续失败自动跳过。
 - **YouTube Music 兼容**：保留并轮换有效身份 Cookie；缓存的 `player.js` 或播放候选失效时回退到 EJS / HLS。
-- **音效**：自研 DSP 提供内置音效、10 段均衡器、AutoEQ 导入、响度均衡与 32-bit 高解析输出，关闭后完全旁路。
+- **音效**：自研 DSP 提供内置音效、10 段均衡器、AutoEQ 导入、逐曲响度均衡（记忆每首歌的响度，支持 ReplayGain 标签与分源偏移）与 32-bit 高解析输出，关闭后完全旁路。
 - **USB 独占**：支持 UAC1.0 与兼容 UAC2.0 Type I PCM 的 DAC，比特完美输出，可单独关闭插入响应。
+- **DLNA / UPnP 投送**：在播放页输出设备面板扫描或手动添加局域网渲染器，支持无损 FLAC 直传、WAV 兼容后备与在线音源自适应直传。
 - **后台播放**：切到其他应用或从最近任务划掉后，音乐通过媒体前台服务继续播放。
 - **悬浮窗保活**：可选，用不可见的 1 像素窗口降低后台播放被系统冻结的概率。
 - **播放行为**：淡入淡出、切歌交叉淡入淡出、蓝牙断连暂停、混音播放与音频焦点策略，启动时恢复上次进度与播放模式。
@@ -156,8 +159,8 @@ NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放
   - 需要登录并联网。
   - 切换到 Bilibili 或本地兜底音源后，入口隐藏。
 - **分类浏览**：本地、收藏、网易云音乐、YouTube Music、Bilibili 入口；YouTube Music 可完全禁用，Bilibili 音乐可单独关闭首页分区。
-- **首页推荐**：最近常用歌单、榜单、新歌、日推、私人 FM、精品歌单与雷达歌单，刷新会更新全部分区。
-- **搜索**：按平台独立搜索，网易云音乐与 Bilibili 支持触底分页。
+- **首页推荐**：国内首页展示榜单、日推与雷达歌单。国际首页展示 YouTube Music 推荐。在「首页与启动」展开「为你推荐」，可分别显示或隐藏歌曲、歌单、专辑和艺人。两种首页的布局独立保存。
+- **搜索**：按平台独立搜索，网易云音乐、Bilibili 和 YouTube Music 支持触底分页。
 - **链接识别**：粘贴含标题或短链接的分享文案，即可识别网易云音乐、Bilibili 与 YouTube Music 内容。
 - **导入与批量词图**：支持分享导入与文件夹扫描，可为本地歌曲一键批量匹配并嵌入歌词与封面。
 - **本地歌手与歌单**：按展示艺术家聚合，支持排序、整体插入与删除撤销。
@@ -175,7 +178,7 @@ NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放
 ### 🔄 同步、统计与备份
 
 - **GitHub / WebDAV 同步**：歌单、收藏、最近播放、删除记录与播放统计保存在你自己的远端。
-- **播放统计**：按歌曲记录播放次数与时长，支持日 / 周 / 月 / 年视图。
+- **播放统计**：查看曲目、艺人和专辑排行，以及收听天数、星期分布和小时分布。可按日、周、月、年或自选日期回看。开启同步后，已记录的小时收听时长可在其他设备上查看，每段收听的具体起止时间保留在录制设备上。
 - **流量统计**：区分 Wi-Fi、移动网络与漫游。
 - **备份与恢复**：歌单 JSON 导入导出。
 - **配置导出**：默认不含登录态，可选择加密并包含授权信息。
@@ -185,29 +188,33 @@ NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放
 - **双界面风格**：Material You 与预览版“简洁（Clean）”，后者支持液态玻璃效果。
 - **主题与显示**：动态取色、自定义背景、歌词字号与 UI 缩放（手机 0.6–1.2x，车载 0.6–1.5x）。
 - **流体背景**：播放页随封面取色的 `RuntimeShader` 背景，响应音频（Android 13+）。
-- **桌面与车机**：三种尺寸的小组件、启动器快捷方式与蓝牙车载信息发布。
+- **桌面与车机**：三种尺寸的小组件均提供标准和全透明款，迷你款采用清晰封面与底部播放控制；支持启动器快捷方式与蓝牙车载信息发布。
 - **大屏适配**：平板横屏固定显示完整歌词分栏，手机横屏可左右切换封面与歌词。
 
 ### 👥 一起听
 
+- **统一入口**：播放页「更多 → 一起听」顶部通过滑块切换「云端」「局域网」，平板迷你播放器和设置页也使用同样的分组。
 - **房间同步**：创建或加入房间，通过 WebSocket 实时同步。
 - **加入方式**：首次加入需要邀请密钥，重连使用成员密钥。
 - **同步内容**：房主 / 听众权限、循环与随机模式、时钟偏移校正与房主离线恢复。
 - **播放候选**：可选共享房主的播放候选（最多 3 条），听众优先按本机音质策略解析。
+
+- **局域网一起听**支持在同一 Wi-Fi 下自动发现房间或按地址加入。通过播放器底部音响按钮、播放页「更多」或「设置 → 一起听」管理房间，共享音频、封面和歌词。成员默认可播放和暂停。「进度」权限同时控制切歌与拖动进度，默认开启。成员也能查看统一媒体音量、调整自己设备的音量和同步偏移。房主开启成员音量权限后，成员还能拖动统一音量条调节全员音量，或单独调节房主设备。房主的权限设置会保存在本机。局域网房间与云端房间独立，暂不支持 USB 独占输出。详见[模块说明](modules/ltwlan/README.md)。
 
 ### 🛟 稳定性与诊断
 
 - **脱机模式**：自动感知网络状态，脱机时只使用本地文件与缓存。
 - **安全模式**：JVM / Native 崩溃或系统 ANR 后进入安全模式，可导出日志。
 - **开发者模式**：连点版本号 7 次，启用调试探针与日志查看器。
+- **应用内更新**：在「设置 → 关于 → 软件更新」随时手动检查，可选正式版、Nightly、CI 三个通道。自动检查默认关闭，可在初次设置或该页面开启，只对正式版生效；优先下载增量包，安装前校验 SHA-256，失败时自动改用完整安装包。
 
 ---
 
 ## 快速体验 / Getting Started
 
-### a. 下载 Release 版本（推荐）
+### a. 下载稳定版（推荐）
 
-前往 [GitHub Releases](https://github.com/cwuom/NeriPlayer/releases)，下载对应架构的 APK。
+在[最新稳定版](https://github.com/cwuom/NeriPlayer/releases/latest)页面下载适合设备架构的 APK。
 
 | APK 架构 (ABI) | 适用设备 |
 | :--- | :--- |
@@ -216,16 +223,23 @@ NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放
 | `x86` / `x86_64` | 桌面模拟器、Intel 设备或 Chromebook |
 
 > [!IMPORTANT]
-> Release 在一批功能完成后手动发布，可能包含尚未发现的问题。
+> 稳定版在一批功能完成并通过测试后手动发布，但可能仍然包含尚未发现的问题。
 
-### b. 下载 CI 版本
+### b. 下载 Nightly 预发布版
 
-1. 前往 [GitHub Actions](https://github.com/cwuom/NeriPlayer/actions)，下载最近一次成功构建的 Artifacts 并解压。
+在 [GitHub Releases](https://github.com/cwuom/NeriPlayer/releases) 中选择标有 **Nightly** 的预发布版。每版提供上表四种架构的已签名 APK。CI 每天 22:00（UTC+8）检查默认分支的最新提交，每个提交只发布一次 Nightly，并且只保留最新的一个 Nightly。
+
+如果你在使用 Nightly 预发布版时遇到问题，也欢迎随时[提交问题报告](https://github.com/cwuom/NeriPlayer/issues/new?template=bug-report.yml)。请附上构建版本和复现步骤，方便我们定位问题。
+
+### c. 下载 CI 版本
+
+1. 前往 [Android CI](https://github.com/cwuom/NeriPlayer/actions/workflows/android_ci.yml)，下载最近一次成功构建的 Artifacts 并解压。
 2. 或访问 Telegram 频道 [NeriPlayer CI Builds](https://t.me/neriplayer_ci)。
+3. 或在应用内「设置 → 关于 → 软件更新」选择 CI 通道。master 每次通过 CI 后，安装包会同步到滚动预发布 [`ci-build`](https://github.com/cwuom/NeriPlayer/releases/tag/ci-build)。
 
-> master 分支 CI 默认上传 `arm64-v8a` APK，手动 Release 流程构建多 ABI APK。
+> master 分支 CI 默认上传 `arm64-v8a` APK。
 
-### c. 本地构建
+### d. 本地构建
 
 1. 克隆仓库并初始化子模块：
    ```bash
@@ -277,7 +291,9 @@ NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放
 
 ### YouTube Music
 
-- 登录、首页 / 媒体库歌单浏览、歌单详情、搜索与播放兼容。
+- 在「设置 → 语言与内容」开启国际化模式，首页会展示 YouTube Music 推荐。探索支持搜索歌曲、视频、艺人、专辑、精选歌单和社区歌单。
+- 界面语言可随时调整。开启国际化后，可在同一页选择内容语言和地区，并在「内容与发现」下设置歌单推荐依据、隐藏露骨内容或音乐视频。国际首页右上角的地球图标可直接打开此页。系统地区为中国大陆时，默认内容语言为简体中文，内容地区为日本。
+- 已登录的账号可在平台允许时自动续期，在账号管理中查看状态。网络设置支持 HTTP、SOCKS5 代理和 DNS over HTTPS（DoH）。
 - 内容访问受平台规则与账号权限约束。
 
 ### 自建音乐服务器（Navidrome / OpenSubsonic）
@@ -305,7 +321,7 @@ NeriPlayer 是基于 **Jetpack Compose + Media3** 的原生 Android 音频播放
 
 构建版本、模块边界与关键实现路径见：
 
-- [docs/implementation.md](./docs/implementation.md)：构建与版本、14 个自有库的职责、入口与导航、播放与缓存、搜索与数据来源、本地数据与安全、下载与备份。
+- [docs/implementation.md](./docs/implementation.md)：构建与版本、15 个自有库的职责、入口与导航、播放与缓存、搜索与数据来源、本地数据与安全、下载与备份。
 - [CONTRIBUTING.md](./CONTRIBUTING.md#项目结构与当前实现--project-layout)：模块边界、扩展路径、测试与提交要求。
 
 ---
@@ -328,7 +344,7 @@ NeriPlayer 内置“一起听”，你可以部署自己的服务端，也可以
 - 房间号为固定 6 位可读字符。
 - 昵称长度 1–24，允许中文、英文字母和数字。
 - 首次加入必须使用邀请链接中的密钥。
-- 本地歌曲不能创建一起听房间。
+- 云端房间仅支持在线歌曲。局域网房间也支持本地音频。
 
 完整的协议、事件与部署细节见 [np-submodule/NeriPlayer-LTW/README.md](./np-submodule/NeriPlayer-LTW/README.md)。
 
@@ -404,6 +420,7 @@ NeriPlayer 可把本地元数据同步到**你自己的** GitHub 仓库或 WebDA
 ### 音频输出
 
 - 开启 32-bit 高解析输出后，响度均衡、声道平衡、音频可视化与应用内倍速会被旁路，需要这些功能时请关闭该开关。
+- DLNA / UPnP 投送需手机与渲染器处于同一局域网且允许组播或直连访问；投送期间由远端设备解码，本机 DSP 音效与倍速不作用于远端输出。
 
 ### 蓝牙车载
 
@@ -429,7 +446,8 @@ NeriPlayer 可把本地元数据同步到**你自己的** GitHub 仓库或 WebDA
 
 ### 其他
 
-- 长音频进度记忆不覆盖你手动指定的起播位置，也不回写第三方平台的播放历史。
+- 长音频进度记忆不覆盖你手动指定的起播位置，本身也不回写第三方平台的播放历史。
+- 播放记录同步（默认关闭）：在“设置 → 第三方平台登录”分别开启。网易云的歌听满 30 秒或播完后计入听歌记录与听歌排行，播放设备显示为本机名称（如“一加 15”）；Bilibili 播放时上报观看进度，账号在 B 站暂停了历史记录时不上报。上报失败不影响播放，也不会重试。
 - Bilibili SponsorBlock 通过公开接口查询跳过区间，在一起听房间内自动禁用。
 
 ---
@@ -441,7 +459,7 @@ NeriPlayer 可把本地元数据同步到**你自己的** GitHub 仓库或 WebDA
 - 缓存、下载文件、本地歌单、历史记录、播放统计、设置与授权信息保存在设备本地。
 - 只有你主动开启 GitHub 或 WebDAV 同步时，才会同步歌单、收藏、历史和播放统计等元数据。
 - 音频缓存、下载文件、Cookie 与播放 Token 不会上传给开发者。
-- 出于账号安全考虑，本地播放历史和统计不会回写到第三方音乐平台。
+- 默认不向第三方平台回写播放历史和统计；只有你在“设置 → 第三方平台登录”开启播放记录同步后，才会以你的账号把歌曲 / 视频编号、收听时长和播放进度发送给网易云音乐或 Bilibili；网易云还会登记一个以本机名称命名的播放设备（系统设置里的设备名称，没有时用厂商和型号），设备 ID 由登录态和该名称生成，不读取手机硬件标识。
 - 配置导出默认不含登录态；选择包含时会携带授权与同步凭据，请设置密码并妥善保管。
 - 默认关闭 Android 系统云备份与设备迁移。
 - 第三方平台的访问日志与风控策略，由对应平台按其隐私政策处理。
@@ -457,13 +475,18 @@ NeriPlayer 可把本地元数据同步到**你自己的** GitHub 仓库或 WebDA
 - [accompanist-lyrics-ui](https://github.com/6xingyv/accompanist-lyrics-ui)：卡拉 OK 歌词 Composable
 - [LDDC](https://github.com/chenmozhijin/LDDC)：多平台歌词下载匹配工具，手动匹配体验参考
 - [Metrolist](https://github.com/MetrolistGroup/Metrolist)：YouTube Music client for Android
-- [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler)：HyperOS enhancement module
+- 播放页初版流体背景着色器参考了 [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler) 的实现。
+- [BeatSync](https://github.com/freeman-jiang/beatsync)（freeman-jiang）的配对探针算法用于局域网一起听的时钟同步，上游实现也用于校验 Kotlin 移植结果。
+- [AndroidX Media3](https://github.com/androidx/media) 为局域网成员提供渐进式音频播放和保持音高的变速校正。
+- [Java-WebSocket](https://github.com/TooTallNate/Java-WebSocket) 用于房主的 WebSocket 服务，负责收发房间控制消息。
+- [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd) 用于房主的 HTTP 服务，向房间成员共享音源。
+- [OkHttp](https://github.com/square/okhttp) 用于成员连接房间并读取共享音频。
 
 ---
 
 ## 参与、支持与许可 / Contributing, Support & License
 
-- **参与贡献**：请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。核心播放、本地数据、同步与恢复链路优先维护，Release 按功能批次手动发布。
+- **参与贡献**：请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。核心播放、本地数据、同步与恢复链路优先维护，稳定版按功能批次手动发布。
 - **支持项目**：暂不接受任何形式的捐赠，欢迎通过 Issue、PR 或分享使用体验支持项目。
 - **许可证**：NeriPlayer 使用 **GPL-3.0** 发布，可自由使用、修改和分发，分发修改版时须继续遵守 GPL-3.0，详细条款见 [LICENSE](./LICENSE)。
 - **Native 源码授权**：[说明](./modules/native/src/main/cpp/README.md)中列出的 NeriPlayer 自有 Native 源码另有附带署名条件的替代授权，第三方源码与未列入的内容不适用。

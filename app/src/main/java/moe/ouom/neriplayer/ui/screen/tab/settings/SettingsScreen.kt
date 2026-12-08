@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.ZoomInMap
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,6 +55,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -66,6 +67,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import moe.ouom.neriplayer.R as AppR
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.data.settings.background.BackgroundImageStorage
 import moe.ouom.neriplayer.data.settings.generated.AutoSettingsKeys
@@ -76,9 +78,12 @@ import moe.ouom.neriplayer.data.settings.generated.AutoSettingsScopes
 import moe.ouom.neriplayer.ui.settings.AutoSettingsSwitchItems
 import moe.ouom.neriplayer.ui.settings.route.AppSettingsHostBindings
 import moe.ouom.neriplayer.ui.component.settings.LanguageSettingItem
+import moe.ouom.neriplayer.ui.screen.tab.settings.content.YouTubeContentSettingsSection
+import moe.ouom.neriplayer.ui.screen.tab.settings.content.YouTubeLocaleSettingsSection
 import moe.ouom.neriplayer.ui.effect.glass.LocalAdvancedGlassController
 import moe.ouom.neriplayer.ui.screen.tab.settings.component.LazyAnimatedVisibility
 import moe.ouom.neriplayer.ui.screen.tab.settings.component.playback.PlaybackServiceIdleShutdownSetting
+import moe.ouom.neriplayer.ui.screen.tab.settings.component.playback.PlaybackBackgroundRecoveryItem
 import moe.ouom.neriplayer.ui.screen.tab.settings.component.playback.SettingsAudioQualitySection
 import moe.ouom.neriplayer.ui.screen.tab.settings.component.lyrics.SettingsLyricsSection
 import moe.ouom.neriplayer.ui.screen.tab.settings.component.appearance.SettingsMotionSection
@@ -91,11 +96,13 @@ import moe.ouom.neriplayer.ui.screen.tab.settings.component.playback.YouTubePlay
 import moe.ouom.neriplayer.ui.screen.tab.settings.dialog.SettingsGitHubDialogs
 import moe.ouom.neriplayer.ui.screen.tab.settings.dialog.SettingsPreferenceDialogs
 import moe.ouom.neriplayer.ui.screen.tab.settings.dialog.SettingsWebDavDialogs
+import moe.ouom.neriplayer.ui.screen.tab.settings.network.NetworkSettingsSection
 import moe.ouom.neriplayer.ui.screen.tab.settings.miuix.MiuixSettingsSwitch
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.LocalSettingsPageNavigator
 import moe.ouom.neriplayer.ui.screen.tab.settings.component.XiaomiSuperIslandSettingsPage
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.LyricsPageCards
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.ExternalLyricsPageCards
+import moe.ouom.neriplayer.ui.screen.tab.settings.component.floating.floatingLyricsDetailPageItems
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.MiuixSettingsHeader
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.MiuixSettingsHomeScaffold
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.MiuixSettingsResponsiveDetailScaffold
@@ -104,7 +111,10 @@ import moe.ouom.neriplayer.ui.screen.tab.settings.page.SettingsPage
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.miuixSettingsSectionCardItem
 import moe.ouom.neriplayer.ui.screen.tab.settings.page.settingsHighlightTarget
 import moe.ouom.neriplayer.ui.feedback.AppFeedback
-import moe.ouom.neriplayer.ui.screen.tab.settings.about.SettingsAboutPageContent
+import moe.ouom.neriplayer.ui.screen.tab.settings.about.SettingsAboutHighlight
+import moe.ouom.neriplayer.ui.screen.tab.settings.about.settingsAboutPageItems
+import moe.ouom.neriplayer.ui.screen.tab.settings.update.AppUpdatePageHighlight
+import moe.ouom.neriplayer.ui.screen.tab.settings.update.settingsAppUpdatePageItems
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsUiStyleSelector
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.BackgroundImagePickerPort
 import moe.ouom.neriplayer.ui.screen.tab.settings.audio.AudioEffectsSettingsPage
@@ -113,9 +123,10 @@ import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.NowPlayingBackgroun
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsLyricsAppearanceContent
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsPersonalizationBackgroundCard
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsPersonalizationControlsCard
-import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsPersonalizationHomeCard
+import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsPersonalizationHighlight
+import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsPersonalizationRepositories
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsPersonalizationPlaybackInfoCard
-import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.SettingsPersonalizationStartCard
+import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.settingsPersonalizationPageItems
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.ThemeAutoModeListItem
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.ThemeColorSpecSelector
 import moe.ouom.neriplayer.ui.screen.tab.settings.appearance.ThemeModeSelectorListItem
@@ -139,6 +150,7 @@ import moe.ouom.neriplayer.ui.screen.tab.settings.listentogether.rememberSetting
 import moe.ouom.neriplayer.ui.screen.tab.settings.navigation.SettingsPageHost
 import moe.ouom.neriplayer.ui.screen.tab.settings.navigation.SettingsPageScaffold
 import moe.ouom.neriplayer.ui.screen.tab.settings.navigation.rememberSettingsNavigationState
+import moe.ouom.neriplayer.ui.navigation.MainTabReselectRequests
 import moe.ouom.neriplayer.ui.screen.tab.settings.navigation.settingsHomePageItems
 import moe.ouom.neriplayer.ui.screen.tab.settings.navigation.shouldShowSettingsDetailHeader
 import moe.ouom.neriplayer.ui.theme.NeriDesign
@@ -150,7 +162,6 @@ import moe.ouom.neriplayer.ui.screen.tab.settings.storage.settingsDownloadsPageI
 import moe.ouom.neriplayer.ui.screen.tab.settings.storage.settingsStorageCacheDetailsItem
 import moe.ouom.neriplayer.ui.screen.tab.settings.storage.settingsStoragePageItems
 import moe.ouom.neriplayer.ui.screen.tab.settings.storage.settingsStorageProcessingItem
-import moe.ouom.neriplayer.ui.screen.tab.settings.navigation.canNavigateBackFromSettingsPage
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,7 +170,8 @@ internal fun SettingsScreen(
     listState: LazyListState,
     bindings: AppSettingsHostBindings,
     isActive: Boolean,
-    onNavigateToDownloadManager: () -> Unit
+    onNavigateToDownloadManager: () -> Unit,
+    reselectRequests: MainTabReselectRequests?
 ) {
     val appearanceState = bindings.state.appearance
     val configuration = LocalConfiguration.current
@@ -262,16 +274,11 @@ internal fun SettingsScreen(
     val homeStartPresentation = rememberSettingsHomeStartPresentation(
         resources = composeResources,
         configuredDestination = environment.defaultStartDestination,
-        internationalEnabled = otherState.internationalizationEnabled,
-        showTrending = otherState.homeCards.showHomeTrendingCard,
-        showRadar = otherState.homeCards.showHomeRadarCard,
-        showRecommended = otherState.homeCards.showHomeRecommendedCard,
-        showContinue = otherState.homeCards.showHomeContinueCard,
-        hasRecentUsage = environment.homeHasRecentUsage,
-        showBilibili = otherState.homeCards.showHomeBilibiliCard
+        cards = otherState.homeCards,
+        international = otherState.internationalizationEnabled,
+        hasRecentUsage = environment.homeHasRecentUsage
     )
     val homeStartAvailable = homeStartPresentation.available
-    val homeCardCopy = homeStartPresentation.copy
     val effectiveDefaultStartDestination = homeStartPresentation.destination
     val defaultStartDestinationLabel = homeStartPresentation.destinationLabel
     val navigation = rememberSettingsNavigationState(
@@ -279,8 +286,12 @@ internal fun SettingsScreen(
         dynamicColor = appearanceState.theme.dynamicColorEnabled,
         mobileDataFollowDefaultAudioQuality = playbackState.defaultAudioQuality.mobileDataFollowDefaultAudioQuality,
         backgroundImageUri = appearanceState.visualBackground.backgroundImageUri,
-        internationalEnabled = otherState.internationalizationEnabled
+        internationalEnabled = otherState.internationalizationEnabled,
+        reselectRequests = reselectRequests
     )
+    LaunchedEffect(environment.settingsVisible, environment.requestedPage) {
+        navigation.consumeHomeShortcut(environment.settingsVisible, environment.requestedPage, environment.onPageRequestConsumed)
+    }
     val isSettingsSplitLayout = navigation.splitLayout
     val activeSettingsPage = navigation.activePage
     val accountProfilesActive = shouldLoadSettingsAccountProfiles(
@@ -302,7 +313,9 @@ internal fun SettingsScreen(
     val settingsHighlightPulse by navigation.highlightPulseState
     val onSettingsHighlightFinished: () -> Unit = navigation::clearHighlight
 
-    fun navigateBackFromActiveSettingsPage() = navigation.navigateBack()
+    fun navigateBackFromActiveSettingsPage() {
+        navigation.navigateBackFromPage(environment.onReturnFromHomeShortcut)
+    }
 
     val showSplitDetailBackButton = navigation.showSplitDetailBackButton
     val isolateAdvancedGlassTransitions = LocalAdvancedGlassController.current.isEnabled
@@ -352,7 +365,7 @@ internal fun SettingsScreen(
 
                     settingsStorageProcessingItem(selectedPage, downloadDirectorySettings)
 
-                    val pageItems = mapOf<SettingsPage, LazyListScope.() -> Unit>(
+                    val pageItems = floatingLyricsDetailPageItems(lyricsState, lyricsActions) + mapOf<SettingsPage, LazyListScope.() -> Unit>(
                         SettingsPage.CustomSource to {},
                         SettingsPage.General to {
                             miuixSettingsSectionCardItem("${selectedPage.name}:content") {
@@ -370,6 +383,7 @@ internal fun SettingsScreen(
                                     highlightPulse = settingsHighlightPulse,
                                     onHighlightFinished = onSettingsHighlightFinished
                                 )
+                                PlaybackBackgroundRecoveryItem()
                                 MiuixSettingsSectionIntro(
                                     title = stringResource(CoreCommonR.string.settings_ui_scale),
                                     description = stringResource(CoreCommonR.string.settings_ui_scale_global_desc)
@@ -417,6 +431,10 @@ internal fun SettingsScreen(
                                         highlightTargetId = settingsHighlightTargetId,
                                         highlightPulse = settingsHighlightPulse,
                                         onHighlightFinished = onSettingsHighlightFinished
+                                    ).toggleable(
+                                        value = otherState.internationalizationEnabled,
+                                        role = Role.Switch,
+                                        onValueChange = appearanceActions.onInternationalizationEnabledChange
                                     ),
                                     leadingContent = {
                                         SettingRowIcon(
@@ -436,11 +454,27 @@ internal fun SettingsScreen(
                                     trailingContent = {
                                         MiuixSettingsSwitch(
                                             checked = otherState.internationalizationEnabled,
-                                            onCheckedChange = appearanceActions.onInternationalizationEnabledChange
+                                            onCheckedChange = null
                                         )
                                     },
                                     colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                                 )
+                                YouTubeLocaleSettingsSection(
+                                    enabled = otherState.internationalizationEnabled,
+                                    highlightTargetId = settingsHighlightTargetId,
+                                    highlightPulse = settingsHighlightPulse,
+                                    onHighlightFinished = onSettingsHighlightFinished
+                                )
+                            }
+                            if (otherState.internationalizationEnabled) {
+                                miuixSettingsSectionCardItem("${selectedPage.name}:discovery") {
+                                    MiuixSettingsSectionIntro(title = stringResource(AppR.string.youtube_content_page))
+                                    YouTubeContentSettingsSection(
+                                        highlightTargetId = settingsHighlightTargetId,
+                                        highlightPulse = settingsHighlightPulse,
+                                        onHighlightFinished = onSettingsHighlightFinished
+                                    )
+                                }
                             }
                         },
 
@@ -567,44 +601,18 @@ internal fun SettingsScreen(
                         },
 
                         SettingsPage.Personalization to {
-                            item(key = "${selectedPage.name}:card:0") {
-                                SettingsPersonalizationStartCard(
-                                    autoSettingsRepository = autoSettingsRepository,
-                                    scope = scope,
-                                    defaultStartDestinationLabel = defaultStartDestinationLabel,
-                                    onOpenDefaultStartDestination = {
-                                        showDefaultStartDestinationDialog = true
-                                    },
-                                    highlightTargetId = settingsHighlightTargetId,
-                                    highlightPulse = settingsHighlightPulse,
-                                    onHighlightFinished = onSettingsHighlightFinished
+                            settingsPersonalizationPageItems(
+                                repositories = SettingsPersonalizationRepositories(autoSettingsRepository, repository),
+                                scope = scope,
+                                otherState = otherState,
+                                homeStartAvailable = homeStartAvailable,
+                                defaultStartDestinationLabel = defaultStartDestinationLabel,
+                                onOpenDefaultStartDestination = { showDefaultStartDestinationDialog = true },
+                                homeActions = homeActions,
+                                highlight = SettingsPersonalizationHighlight(
+                                    settingsHighlightTargetId, settingsHighlightPulse, onSettingsHighlightFinished
                                 )
-                            }
-                            item(key = "${selectedPage.name}:card:1") {
-                                SettingsPersonalizationHomeCard(
-                                    internationalEnabled = otherState.internationalizationEnabled,
-                                    homeTrendingLabelRes = homeCardCopy.trendingLabelRes,
-                                    homeRadarLabelRes = homeCardCopy.radarLabelRes,
-                                    homeRecommendedLabelRes = homeCardCopy.recommendedLabelRes,
-                                    homeTrendingSupportingRes = homeCardCopy.trendingSupportingRes,
-                                    homeRadarSupportingRes = homeCardCopy.radarSupportingRes,
-                                    homeRecommendedSupportingRes = homeCardCopy.recommendedSupportingRes,
-                                    homeStartAvailable = homeStartAvailable,
-                                    showHomeContinueCard = otherState.homeCards.showHomeContinueCard,
-                                    onShowHomeContinueCardChange = homeActions.onShowHomeContinueCardChange,
-                                    showHomeTrendingCard = otherState.homeCards.showHomeTrendingCard,
-                                    onShowHomeTrendingCardChange = homeActions.onShowHomeTrendingCardChange,
-                                    showHomeRadarCard = otherState.homeCards.showHomeRadarCard,
-                                    onShowHomeRadarCardChange = homeActions.onShowHomeRadarCardChange,
-                                    showHomeRecommendedCard = otherState.homeCards.showHomeRecommendedCard,
-                                    onShowHomeRecommendedCardChange = homeActions.onShowHomeRecommendedCardChange,
-                                    showHomeBilibiliCard = otherState.homeCards.showHomeBilibiliCard,
-                                    onShowHomeBilibiliCardChange = homeActions.onShowHomeBilibiliCardChange,
-                                    highlightTargetId = settingsHighlightTargetId,
-                                    highlightPulse = settingsHighlightPulse,
-                                    onHighlightFinished = onSettingsHighlightFinished
-                                )
-                            }
+                            )
                         },
 
                         SettingsPage.NowPlaying to {
@@ -830,32 +838,19 @@ internal fun SettingsScreen(
 
                         SettingsPage.Network to {
                             miuixSettingsSectionCardItem("${selectedPage.name}:content") {
-                                AutoSettingsListItem(
-                                    setting = AutoSettingsMetadata.requireSetting(AutoSettingsKeys.BYPASS_PROXY),
-                                    leadingContent = {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.AltRoute,
-                                            contentDescription = stringResource(CoreCommonR.string.settings_bypass_proxy),
-                                            modifier = Modifier.size(24.dp),
-                                            tint = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    trailingContent = {
-                                        MiuixSettingsSwitch(
-                                            checked = otherState.storage.bypassProxy,
-                                            onCheckedChange = storageActions.onBypassProxyChange
-                                        )
-                                    },
+                                NetworkSettingsSection(
+                                    repository = repository,
+                                    bypassSystemProxy = otherState.storage.bypassProxy,
+                                    onBypassSystemProxyChange = storageActions.onBypassProxyChange,
                                     highlightTargetId = settingsHighlightTargetId,
                                     highlightPulse = settingsHighlightPulse,
-                                    onHighlightFinished = onSettingsHighlightFinished,
-                                    onClick = { storageActions.onBypassProxyChange(!otherState.storage.bypassProxy) }
+                                    onHighlightFinished = onSettingsHighlightFinished
                                 )
                             }
                         },
 
                         SettingsPage.Playback to {
-                            for (cardIndex in 0..3) {
+                            for (cardIndex in 0..4) {
                                 item(key = "${selectedPage.name}:card:$cardIndex") {
                                     SettingsPlaybackSection(
                                         expanded = true,
@@ -1184,6 +1179,8 @@ internal fun SettingsScreen(
                             miuixSettingsSectionCardItem("${selectedPage.name}:content") {
                                 SettingsListenTogetherSection(
                                     controller = listenTogetherSettings,
+                                    highlightTargetId = settingsHighlightTargetId,
+                                    highlightPulse = settingsHighlightPulse,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(Color.Transparent)
@@ -1191,15 +1188,28 @@ internal fun SettingsScreen(
                             }
                         },
 
-                        SettingsPage.About to {
-                            miuixSettingsSectionCardItem("${selectedPage.name}:content") {
-                                SettingsAboutPageContent(
-                                    devModeEnabled = appearanceState.theme.devModeEnabled,
-                                    onDevModeChange = appearanceActions.onDevModeChange,
-                                    onInlineMessageChange = { inlineMsg = UiText.Literal(it) },
-                                    onShowMessage = ::showSettingsMessage
+                        SettingsPage.AppUpdate to {
+                            settingsAppUpdatePageItems(
+                                AppUpdatePageHighlight(
+                                    settingsHighlightTargetId,
+                                    settingsHighlightPulse,
+                                    onSettingsHighlightFinished
                                 )
-                            }
+                            )
+                        },
+
+                        SettingsPage.About to {
+                            settingsAboutPageItems(
+                                devModeEnabled = appearanceState.theme.devModeEnabled,
+                                onDevModeChange = appearanceActions.onDevModeChange,
+                                onInlineMessageChange = { inlineMsg = UiText.Literal(it) },
+                                onShowMessage = ::showSettingsMessage,
+                                highlight = SettingsAboutHighlight(
+                                    settingsHighlightTargetId,
+                                    settingsHighlightPulse,
+                                    onSettingsHighlightFinished
+                                )
+                            )
                         }
                     )
                     pageItems.getValue(selectedPage).invoke(this)
@@ -1232,7 +1242,7 @@ internal fun SettingsScreen(
         activePage = activeSettingsPage,
         splitLayout = isSettingsSplitLayout,
         isolateAdvancedGlassTransitions = isolateAdvancedGlassTransitions,
-        backEnabled = canNavigateBackFromSettingsPage(activeSettingsPage, isSettingsSplitLayout),
+        backEnabled = navigation.canNavigateBack,
         onBack = ::navigateBackFromActiveSettingsPage,
         content = settingsPageContent
     )

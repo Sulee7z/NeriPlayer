@@ -27,7 +27,7 @@
 
 ## 模块结构
 
-自有 Android 库共 14 个，按业务域组织，由 [gradle/owned-modules.txt](../gradle/owned-modules.txt) 统一登记。
+自有 Android 库共 15 个，按业务域组织，由 [gradle/owned-modules.txt](../gradle/owned-modules.txt) 统一登记。
 
 - 一级领域使用 `modules/<领域>`。
 - 播放和下载各拆为规则（`logic`）与运行实现（`runtime`）两个构建边界。
@@ -42,16 +42,17 @@
 | [`:database`](../modules/database/README.md) | Room 数据库、实体、DAO、历史 schema 与版本升级。 |
 | [`:native`](../modules/native/README.md) | Native 崩溃处理、DSP 音效、USB 协议与 PCM 计算、独占传输和第三方 libusb，生成并打包 `lib_neri.so`。 |
 | [`:playback:logic`](../modules/playback/logic/README.md) | 播放 policy、状态协调 runtime、PCM/audio 和队列 queue 规则，包级隔离。 |
-| [`:playback:runtime`](../modules/playback/runtime/README.md) | Media3 引擎、播放服务、音源解析、USB 输出、Native DSP 接入、浮窗与蓝牙歌词及宿主接入。 |
+| [`:playback:runtime`](../modules/playback/runtime/README.md) | Media3 引擎、播放服务、音源解析、USB 输出、DLNA / UPnP 投送、Native DSP 接入、浮窗与蓝牙歌词及宿主接入。 |
 | [`:download:logic`](../modules/download/logic/README.md) | 下载准入、状态迁移、重试、调度、传输槽位、所有权、提交与元数据规则。 |
 | [`:download:runtime`](../modules/download/runtime/README.md) | 下载执行、Room 队列、受管文件、迁移与恢复，以及 Worker 和 JobService。 |
 | [`:lyrics`](../modules/lyrics/README.md) | LRC/YRC/TTML 解析、转换、时间轴、翻译对齐、时间偏移，以及词幕（Lyricon）和 SuperLyric 接入。 |
 | [`:platform`](../modules/platform/README.md) | Bilibili、网易云、YouTube 与 Subsonic 自建音乐服务器（预览版，缺乏充分测试）的协议、账号、缓存和业务能力，跨平台评论，以及歌词来源、元数据搜索、匹配与回退。 |
 | [`:local`](../modules/local/README.md) | 本地设置、媒体、歌单、历史与统计、备份、流量、存储统计与缓存清理，以及 Android 同步宿主适配。 |
+| [`:ltwlan`](../modules/ltwlan/README.md) | 局域网房间、BeatSync 对时、发现、权限和设备媒体音量。 |
 | [`:sync`](../modules/sync/README.md) | GitHub/WebDAV 传输、加密凭据状态、会话、兼容编解码、合并、并发保护与 Worker 策略。 |
 | [`:listentogether`](../modules/listentogether/README.md) | 一起听协议、HTTP/WebSocket 传输、身份规则、会话、连接恢复、控制与播放同步。 |
 
-非自有库的构建单元不计入这 14 个：
+非自有库的构建单元不计入这 15 个：
 
 - `:app`：Android 入口、Compose 页面和跨领域依赖组装。
 - `:ksp-annotations` / `:ksp-processor`：设置项生成。
@@ -188,7 +189,7 @@ python3 -B tools_pub/quality/module_boundaries.py
 - 未手动设置时，主控位于底部并含进度条，歌词和翻译字号分别为手机的 125% 和 115%。
 - 平板界面跟随系统旋转。
 - 横屏播放页使用宽松双栏，并固定显示完整歌词分栏，不通过横滑切换歌词样式。
-- 横屏音频规格信息遵循显示设置。
+- 音质、倍速、解码格式和音源规格（位深、采样率、码率）按各自设置显示在进度条下方的同一行。
 
 ### 手机横屏
 
@@ -198,7 +199,7 @@ python3 -B tools_pub/quality/module_boundaries.py
 - 播放控制与进度位于右下方，歌曲操作位于右上方。
 - 平板和竖屏使用播放控制位置偏好。
 - 歌词页与封面页共用布局，各自保留字体和按钮尺寸设置，左右滑动切换。
-- 歌词区域透明，封面上下保留间距，隐藏音频规格信息。
+- 歌词区域透明，封面上下保留间距。手机横屏只保留音源规格：开启“进度条下方显示音源规格”后在进度条下方显示位深、采样率和码率，关闭后不占用这一行。
 - 短横屏的歌曲编辑面板使用紧凑封面和独立滚动表单，表单滚动不拖动面板。
 
 ### 引导页与平板详情
@@ -214,7 +215,7 @@ python3 -B tools_pub/quality/module_boundaries.py
 
 - 播放核心基于 Media3 ExoPlayer，由 `PlayerManager` 统一管理。
 - `AudioPlayerService` 提供前台播放服务、媒体通知、MediaSession 和基础传输控制。
-- 播放器按 `playback/`、`url/`、`resolver/`、`service/`、`effects/`、`lifecycle/`、`watchdog/`、`usb/` 等职责分包。
+- 播放器按 `playback/`、`url/`、`resolver/`、`service/`、`effects/`、`lifecycle/`、`watchdog/`、`usb/`、`dlna/` 等职责分包。
 - 共享歌曲与播放状态契约由 `:model` 维护。
 - 播放状态定期持久化，进程重启后恢复队列和状态。
 - 睡眠定时器、淡入淡出、切歌交叉淡入淡出、播放模式恢复由播放器层管理。
@@ -266,12 +267,19 @@ UAC2 异步显式反馈拓扑：
 
 USB 设备插入响应由设置控制，关闭后 Activity alias 和播放服务都忽略 `USB_DEVICE_ATTACHED` 唤起路径。
 
+### DLNA / UPnP 投送
+
+- 按 `protocol/`、`server/`、`audio/`、`session/` 拆分 SSDP 发现、UPnP SOAP / GENA 控制、局域网受控 HTTP Range 媒体服务、音源与容器标签暂存及会话桥接。
+- 支持无损 FLAC 原字节流直传、无损 WAV（可选 RIFF ID3v2.3）兼容后备、在线有损音源自适应直传，以及按设备开启的严格无损拦截。
+- 支持 `SetNextAVTransportURI` 下一首预排队与渲染器曲末 `STOPPED` / `PAUSED_PLAYBACK` 状态机自动续播。
+
 ## 搜索与数据来源
 
 ### UI 搜索
 
 - `Explore` 接入网易云、Bilibili 和 YouTube Music，按平台独立搜索，不混合聚合结果。
 - 网易云可切换歌曲/歌单/歌手，网易云和 Bilibili 支持触底分页。
+- Bilibili 的「歌曲」搜索音乐区投稿，「视频」搜索全站视频，「创作者」搜索 UP 主并可打开其详情页。[探索页截图](images/bilibili-explore-search.png)
 - 链接识别支持直接链接和含短链接的分享文案。
 - Bilibili 视频链接保留 `p` / `cid` 指向的分 P。
 - Bilibili 合集分享优先使用视频详情里的 UGC season，必要时回退到链接里的 `season_id`。
@@ -291,6 +299,7 @@ USB 设备插入响应由设置控制，关闭后 Activity alias 和播放服务
 
 - 支持原文、翻译、音译、逐词歌词、歌词分享与手动编辑。
 - 除平台自带歌词外，内置 LRCLIB 外部歌词客户端。
+- 解析时去掉开头和结尾的制作信息，以及任意位置的版权声明和平台宣传语（如酷狗、酷我插入的推广句）；去掉后没有正文时保留原歌词。
 
 歌词编辑器的“匹配”入口：
 
@@ -311,7 +320,7 @@ USB 设备插入响应由设置控制，关闭后 Activity alias 和播放服务
 
 其他歌词来源：
 
-- **B 站 CC 字幕**：独立设置项，默认开启，登录哔哩哔哩账号后生效。
+- **B 站 CC 字幕**：独立设置项，默认开启，登录哔哩哔哩账号后生效。AI 字幕每句首尾的 ♪ 等音符会去掉，只剩音符的字幕条目不作为歌词行。
 - **音译补全**：当前歌词源缺少音译时，从网易云补全，同时保留当前源的原文与译文。
 - 来源自带的音译，以及用户手动编辑或清空的音译，优先于补全结果。
 
@@ -339,6 +348,8 @@ USB 设备插入响应由设置控制，关闭后 Activity alias 和播放服务
 - **云盘**：`NeteaseCloudViewModel` 通过 `/weapi/v1/cloud/get` 分页拉取用户云盘。
 - 云盘条目优先用 `simpleSong` 生成可播放的 `SongItem`，缺省时回退文件名与条目元数据。
 - 云盘歌曲的播放地址与普通网易云歌曲同样解析。
+- 云盘页复用普通歌单详情的外壳（`PlaylistModernDetailFrame`）：头部封面取最新上传歌曲的封面，提供顺序播放、随机播放、循环模式、头部/吸顶搜索、多选下载和导出到本地歌单。
+- 列表未完整加载（翻页失败或仍有下一页）时禁止整表播放与整表导出，避免得到残缺队列或歌单；仍可单独导出已选中的歌曲。
 
 ## 本地数据与安全
 

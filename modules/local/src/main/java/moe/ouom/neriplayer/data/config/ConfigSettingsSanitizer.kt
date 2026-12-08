@@ -20,9 +20,13 @@ import moe.ouom.neriplayer.data.model.playback.normalizePlaybackLoudnessGainMb
 import moe.ouom.neriplayer.data.model.playback.normalizePlaybackPitch
 import moe.ouom.neriplayer.data.model.playback.normalizePlaybackSpeed
 import moe.ouom.neriplayer.data.model.playback.normalizePlaybackVolumeBalance
+import moe.ouom.neriplayer.data.settings.playback.PlaybackLoudnessMaxBoostPreference
+import moe.ouom.neriplayer.data.settings.playback.PlaybackLoudnessSourceOffsetPreference
 import moe.ouom.neriplayer.data.settings.playback.PlaybackServiceIdleShutdownPreference
 import moe.ouom.neriplayer.data.settings.storage.CacheSizePolicy
 import moe.ouom.neriplayer.data.settings.lyrics.LyricSourcePreferencePolicy
+import moe.ouom.neriplayer.platform.youtube.settings.PlaylistSuggestionSource
+import moe.ouom.neriplayer.platform.youtube.settings.YouTubeContentSettings
 import moe.ouom.neriplayer.data.settings.SettingsKeys
 import moe.ouom.neriplayer.data.settings.appearance.ThemeDefaults
 import moe.ouom.neriplayer.data.settings.appearance.UiDensityScalePreference
@@ -125,6 +129,13 @@ internal class ConfigSettingsSanitizer(private val context: Context) {
                     normalizeDownloadParallelism(value)
                 SettingsKeys.PLAYBACK_SERVICE_IDLE_SHUTDOWN_MINUTES.name ->
                     PlaybackServiceIdleShutdownPreference.normalize(value)
+                SettingsKeys.PLAYBACK_LOUDNESS_MAX_BOOST_DB.name ->
+                    PlaybackLoudnessMaxBoostPreference.normalize(value)
+                SettingsKeys.PLAYBACK_LOUDNESS_OFFSET_NETEASE_DB.name,
+                SettingsKeys.PLAYBACK_LOUDNESS_OFFSET_BILIBILI_DB.name,
+                SettingsKeys.PLAYBACK_LOUDNESS_OFFSET_YOUTUBE_MUSIC_DB.name,
+                SettingsKeys.PLAYBACK_LOUDNESS_OFFSET_LOCAL_DB.name ->
+                    PlaybackLoudnessSourceOffsetPreference.normalize(value)
                 else -> value
             }
             if (normalized != value) {
@@ -165,6 +176,15 @@ internal class ConfigSettingsSanitizer(private val context: Context) {
             onAdjusted = onAdjusted
         )
         sanitizeQualityStrings(strings, onAdjusted)
+        sanitizeStringValue(strings, SettingsKeys.YOUTUBE_CONTENT_LANGUAGE.name, onAdjusted) {
+            it.takeIf(YouTubeContentSettings.languageTags::contains)
+        }
+        sanitizeStringValue(strings, SettingsKeys.YOUTUBE_CONTENT_COUNTRY.name, onAdjusted) {
+            it.takeIf(YouTubeContentSettings.countryCodes::contains)
+        }
+        sanitizeStringValue(strings, SettingsKeys.YOUTUBE_PLAYLIST_SUGGESTION_SOURCE.name, onAdjusted) { raw ->
+            PlaylistSuggestionSource.entries.firstOrNull { it.name == raw }?.name
+        }
         sanitizePlaybackStrings(strings, onAdjusted)
         sanitizeThemeStrings(strings, onAdjusted)
         sanitizeFloatingLyricsStrings(strings, onAdjusted)

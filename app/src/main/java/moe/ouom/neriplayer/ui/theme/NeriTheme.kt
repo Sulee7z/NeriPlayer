@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import moe.ouom.neriplayer.data.model.settings.appearance.UiStyle
@@ -54,7 +55,15 @@ import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.rememberDynamicColorScheme
 import moe.ouom.neriplayer.data.settings.appearance.ThemeDefaults
 
-private val NeriTypography = Typography()
+// Material 标题层级用 Medium 字重, 大标题栏与歌名更有分量, 正文保持默认
+private val NeriTypography = Typography().let { base ->
+    base.copy(
+        headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.Medium),
+        headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Medium),
+        headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Medium),
+        titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Medium)
+    )
+}
 // popups and menus read extraSmall; 4dp reads as a hard rectangle at modern densities
 private val NeriShapes = Shapes(extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(12.dp))
 private const val ThemeColorTransitionDurationMs = 420
@@ -62,6 +71,9 @@ private const val ThemeColorTransitionDurationMs = 420
 internal val LocalNeriTargetColorScheme = staticCompositionLocalOf {
     lightColorScheme()
 }
+
+// 单色调色板的 primary 是纯黑白墨色, 依赖彩色强调色的界面需要知道这是有意为之而非取色失败
+internal val LocalNeriMonochromePalette = staticCompositionLocalOf { false }
 
 @Composable
 fun NeriTheme(
@@ -74,6 +86,7 @@ fun NeriTheme(
     systemDark: Boolean? = null,
     uiStyle: UiStyle = UiStyle.Material,
     liquidGlass: Boolean = false,
+    enhancedEffects: Boolean = false,
     animateColors: Boolean = true,
     neutralSurfaces: Boolean = true,
     content: @Composable () -> Unit
@@ -86,22 +99,22 @@ fun NeriTheme(
         else -> false
     }
 
-    val accentColorScheme: ColorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        else -> {
-            // 兜底非法 hex: 解析前归一, 避免坏值使 toColorInt 在主题组合期抛异常崩溃
-            val seed = Color(("#${ThemeDefaults.sanitizeSeedColorHex(seedColorHex)}").toColorInt())
-            rememberDynamicColorScheme(
-                seedColor = seed,
-                isDark = isDark,
-                // 黑白灰封面的色相不可信, 按调色风格硬补色度会染成紫色
-                style = resolveSeedPaletteStyle(seed, paletteStyle),
-                specVersion = colorSpec
-            )
-        }
+    val useSystemDynamicColor = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // 兜底非法 hex: 解析前归一, 避免坏值使 toColorInt 在主题组合期抛异常崩溃
+    val seed = Color(("#${ThemeDefaults.sanitizeSeedColorHex(seedColorHex)}").toColorInt())
+    // 黑白灰封面的色相不可信, 按调色风格硬补色度会染成紫色
+    val effectivePaletteStyle = resolveSeedPaletteStyle(seed, paletteStyle)
+    val accentColorScheme: ColorScheme = if (useSystemDynamicColor) {
+        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else {
+        rememberDynamicColorScheme(
+            seedColor = seed,
+            isDark = isDark,
+            style = effectivePaletteStyle,
+            specVersion = colorSpec
+        )
     }
+    val monochromePalette = !useSystemDynamicColor && effectivePaletteStyle == PaletteStyle.Monochrome
     val targetColorScheme = remember(accentColorScheme, uiStyle, isDark, neutralSurfaces) {
         if (uiStyle == UiStyle.Clean && neutralSurfaces) {
             cleanColorScheme(accentColorScheme, isDark)
@@ -115,12 +128,16 @@ fun NeriTheme(
         targetColorScheme
     }
     val baseTokens = neriDesignTokensFor(uiStyle)
-    val designTokens = remember(baseTokens, liquidGlass) {
-        baseTokens.copy(liquidGlass = liquidGlass && uiStyle == UiStyle.Clean)
+    val designTokens = remember(baseTokens, liquidGlass, enhancedEffects) {
+        baseTokens.copy(
+            liquidGlass = liquidGlass && uiStyle == UiStyle.Clean,
+            enhancedEffects = enhancedEffects && uiStyle == UiStyle.Clean
+        )
     }
 
     CompositionLocalProvider(
         LocalNeriTargetColorScheme provides targetColorScheme,
+        LocalNeriMonochromePalette provides monochromePalette,
         LocalNeriDesign provides designTokens
     ) {
         MaterialTheme(
