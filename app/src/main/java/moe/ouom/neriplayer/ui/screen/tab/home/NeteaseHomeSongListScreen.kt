@@ -112,17 +112,21 @@ fun NeteaseHomeSongListScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val homeViewModel: HomeViewModel = viewModel()
+    val neteaseCookies by AppContainer.neteaseCookieRepo.cookieFlow.collectAsStateWithLifecycle(
+        initialValue = AppContainer.neteaseCookieRepo.getCookiesOnce()
+    )
+    val accountContext = moe.ouom.neriplayer.platform.netease.neteaseRadarCacheContext(neteaseCookies)
 
-    var songs by remember(source) { mutableStateOf<List<SongItem>>(emptyList()) }
-    var loading by remember(source) { mutableStateOf(true) }
-    var refreshing by remember(source) { mutableStateOf(false) }
-    var errorText by remember(source) { mutableStateOf<String?>(null) }
-    var refreshToken by remember(source) { mutableIntStateOf(0) }
-    var selectionMode by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var songs by remember(source, accountContext) { mutableStateOf<List<SongItem>>(emptyList()) }
+    var loading by remember(source, accountContext) { mutableStateOf(true) }
+    var refreshing by remember(source, accountContext) { mutableStateOf(false) }
+    var errorText by remember(source, accountContext) { mutableStateOf<String?>(null) }
+    var refreshToken by remember(source, accountContext) { mutableIntStateOf(0) }
+    var selectionMode by remember(source, accountContext) { mutableStateOf(false) }
+    var selectedIds by remember(source, accountContext) { mutableStateOf<Set<Long>>(emptySet()) }
     val loadFailedTemplate = stringResource(CoreCommonR.string.home_section_load_failed)
 
-    LaunchedEffect(source, refreshToken, offlineMode) {
+    LaunchedEffect(source, refreshToken, offlineMode, accountContext) {
         // 离线时不得发起远程请求：歌曲页可以被进程恢复重新挂载，
         // 此时离线状态不应表现为网络错误。
         if (offlineMode) {
@@ -134,7 +138,8 @@ fun NeteaseHomeSongListScreen(
         val isFirstLoad = songs.isEmpty()
         if (isFirstLoad) loading = true else refreshing = true
         errorText = null
-        homeViewModel.fetchFullSongSection(source)
+        (if (refreshToken > 0) homeViewModel.fetchFullSongSection(source, forceRefresh = true)
+        else homeViewModel.fetchFullSongSection(source))
             .onSuccess { loaded ->
                 songs = loaded
                 errorText = null

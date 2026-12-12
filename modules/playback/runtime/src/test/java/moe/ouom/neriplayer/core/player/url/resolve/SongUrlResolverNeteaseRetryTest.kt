@@ -5,12 +5,14 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.core.player.lifecycle.runtime.PlayerEngineHandles
+import moe.ouom.neriplayer.core.player.host.PlayerRepositoryDependencies
 import moe.ouom.neriplayer.core.player.ltw.ListenTogetherPlaybackGate
 import moe.ouom.neriplayer.core.player.playback.attempt.PlaybackAttemptOwner
 import moe.ouom.neriplayer.core.player.prefetch.FakeGenericUrlPrefetchPort
@@ -25,6 +27,7 @@ import moe.ouom.neriplayer.core.player.resolver.netease.NeteaseFallbackResolver
 import moe.ouom.neriplayer.core.player.runtime.source.SONG_URL_RESOLUTION_RETRY_COUNT
 import moe.ouom.neriplayer.core.player.runtime.source.SongUrlFailureKind
 import moe.ouom.neriplayer.core.player.url.ListenTogetherStreams
+import moe.ouom.neriplayer.core.player.url.CustomPlatformPlayback
 import moe.ouom.neriplayer.core.player.url.PlaybackUrlEventsPort
 import moe.ouom.neriplayer.core.player.url.ServerPlayback
 import moe.ouom.neriplayer.core.player.url.StoragePermissionEvents
@@ -36,6 +39,8 @@ import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.data.model.playback.PlayerEvent
 import moe.ouom.neriplayer.data.model.playback.SongUrlResult
 import moe.ouom.neriplayer.platform.netease.api.client.NeteaseClient
+import moe.ouom.neriplayer.platform.customsource.CustomSourceManager
+import moe.ouom.neriplayer.platform.customsource.CustomSourceRepository
 import moe.ouom.neriplayer.platform.netease.api.playback.parser.NeteasePlaybackResponseParser.FailureReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +66,7 @@ class SongUrlResolverNeteaseRetryTest {
         }
     })
     private val shownErrors = mutableListOf<String>()
+    private var customManager: CustomSourceManager? = null
     private val events = object : PlaybackUrlEventsPort {
         override fun getLocalizedString(resId: Int, vararg args: Any): String = "res-$resId"
 
@@ -95,8 +101,123 @@ class SongUrlResolverNeteaseRetryTest {
         trafficAwarePlaybackQuality = quality,
         neteaseFallbackResolver = fallback,
         listenTogetherStreams = listenTogetherStreams,
-        events = events
+        events = events,
+        customSourceManager = { customManager }
     )
+
+    @Test
+    fun `priority uses a script's other platform even when official playback would succeed`() = runTest {
+        val calls = configureCustom(priority = true, otherUrl = "https://custom.example/kuwo.flac")
+        respond = { OFFICIAL }
+        val result = resolver().resolveSongUrl(SONG) as SongUrlResult.Success
+        assertEquals("https://custom.example/kuwo.flac", result.url)
+        assertEquals(listOf("wy", "other"), calls)
+        assertTrue(requestedLevels.isEmpty())
+        assertTrue(result.cacheKeyOverride!!.startsWith("custom-source-"))
+    }
+
+    @Test
+    fun `priority failure falls back to official without running the same script twice`() = runTest {
+        val calls = configureCustom(priority = true)
+        respond = { OFFICIAL }
+        val result = resolver().resolveSongUrl(SONG) as SongUrlResult.Success
+        assertEquals("https://official.example/song.mp3", result.url)
+        assertEquals(listOf("wy", "other"), calls)
+        assertEquals(listOf("exhigh"), requestedLevels)
+    }
+
+    @Test
+    fun `priority ignores stale direct link and prefetch result after sources change`() = runTest {
+        configureCustom(priority = true, otherUrl = "https://custom.example/selected.mp3")
+        val prefetch = mock(GenericUrlPrefetchOwner::class.java, Answer<Any?> { invocation ->
+            if (invocation.method.name == "consume") error("Old prefetch must not bypass priority")
+            else RETURNS_DEFAULTS.answer(invocation)
+        })
+        val urlCache = mock(PlaybackUrlCache::class.java, Answer<Any?> { invocation ->
+            if (invocation.method.name == "tryReadVerifiedOfflineCacheResult") error("Old official media cache must not bypass priority")
+            else RETURNS_DEFAULTS.answer(invocation)
+        })
+        val result = resolver(prefetch, urlCache).resolveSongUrl(
+            SONG.copy(streamUrl = "https://official.example/old.mp3")
+        ) as SongUrlResult.Success
+        assertEquals("https://custom.example/selected.mp3", result.url)
+        assertTrue(requestedLevels.isEmpty())
+    }
+
+    @Test
+    fun `priority also bypasses an old QQ direct link`() = runTest {
+        val calls = configureCustom(priority = true, platformUrl = "https://custom.example/qq.mp3")
+        val repositories = mock(PlayerRepositoryDependencies::class.java)
+        `when`(repositories.customSourceManager).thenReturn(customManager)
+        val customPlayback = CustomPlatformPlayback({ repositories }, { "exhigh" }, events)
+        val result = resolver(customPlayback = customPlayback).resolveSongUrl(
+            SONG.copy(channelId = "qq", audioId = "qq-mid", streamUrl = "https://official.example/old-qq.mp3")
+        ) as SongUrlResult.Success
+        assertEquals("https://custom.example/qq.mp3", result.url)
+        assertEquals(listOf("tx"), calls)
+        assertTrue(requestedLevels.isEmpty())
+    }
+
+    @Test
+    fun `fallback mode preserves official playback and uses custom platforms after refusal`() = runTest {
+        val calls = configureCustom(priority = false, otherUrl = "https://custom.example/fallback.mp3")
+        respond = { OFFICIAL }
+        assertEquals("https://official.example/song.mp3", (resolver().resolveSongUrl(SONG) as SongUrlResult.Success).url)
+        assertTrue(calls.isEmpty())
+        respond = { NO_COPYRIGHT }
+        assertEquals("https://custom.example/fallback.mp3", (resolver().resolveSongUrl(SONG) as SongUrlResult.Success).url)
+        assertEquals(listOf("wy", "other"), calls)
+    }
+
+    @Test
+    fun `forced refresh reaches both direct and cross platform script resolvers`() = runTest {
+        val refreshFlags = mutableListOf<Boolean>()
+        configureCustom(priority = true, otherUrl = "https://custom.example/fresh.mp3", refreshFlags = refreshFlags)
+        resolver().resolveSongUrl(SONG, forceRefresh = true)
+        assertEquals(listOf(true, true), refreshFlags)
+    }
+
+    @Test
+    fun `listener audio sharing still defers custom priority resolution`() = runTest {
+        val calls = configureCustom(priority = true, otherUrl = "https://custom.example/not-shared.mp3")
+        `when`(listenTogetherGate.isAudioLinkFallbackEnabled()).thenReturn(true)
+        resolver().resolveSongUrl(SONG)
+        assertTrue(calls.isEmpty())
+    }
+
+    private fun configureCustom(
+        priority: Boolean,
+        otherUrl: String? = null,
+        platformUrl: String? = null,
+        refreshFlags: MutableList<Boolean> = mutableListOf()
+    ): MutableList<String> {
+        val calls = mutableListOf<String>()
+        val repository = mock(CustomSourceRepository::class.java)
+        `when`(repository.priorityMode).thenReturn(MutableStateFlow(priority))
+        customManager = mock(CustomSourceManager::class.java, Answer<Any?> { invocation ->
+            when (invocation.method.name) {
+                "getRepository" -> repository
+                "hasActiveNeteaseSource" -> true
+                "resolveSongByPlatform" -> {
+                    calls += invocation.getArgument<String>(1)
+                    assertEquals("qq-mid", invocation.getArgument<String>(2))
+                    platformUrl
+                }
+                "resolveNeteaseUrl" -> {
+                    calls += "wy"
+                    refreshFlags += invocation.getArgument<Boolean>(2)
+                    null
+                }
+                "resolveNeteaseViaOtherPlatforms" -> {
+                    calls += "other"
+                    refreshFlags += invocation.getArgument<Boolean>(2)
+                    otherUrl
+                }
+                else -> RETURNS_DEFAULTS.answer(invocation)
+            }
+        })
+        return calls
+    }
 
     @Test
     fun `a song without copyright walks the quality cascade once and skips the backoff`() = runTest {
@@ -237,7 +358,9 @@ class SongUrlResolverNeteaseRetryTest {
     }
 
     private fun resolver(
-        prefetch: GenericUrlPrefetchOwner = mock(GenericUrlPrefetchOwner::class.java)
+        prefetch: GenericUrlPrefetchOwner = mock(GenericUrlPrefetchOwner::class.java),
+        urlCache: PlaybackUrlCache = mock(PlaybackUrlCache::class.java),
+        customPlayback: CustomPlatformPlayback? = null
     ) = SongUrlResolver(
         engine = engine,
         currentMedia = CurrentPlaybackMediaOwner(),
@@ -247,20 +370,22 @@ class SongUrlResolverNeteaseRetryTest {
         playbackMediaItems = mock(PlaybackMediaItems::class.java, Answer<Any?> { invocation ->
             if (invocation.method.name.startsWith("computeCacheKey")) CACHE_KEY else RETURNS_DEFAULTS.answer(invocation)
         }),
-        playbackUrlCache = mock(PlaybackUrlCache::class.java),
+        playbackUrlCache = urlCache,
         localPlayback = mock(LocalPlaybackUrls::class.java),
         genericUrlPrefetch = prefetch,
         storagePermissionEvents = mock(StoragePermissionEvents::class.java),
         serverPlayback = mock(ServerPlayback::class.java),
         netease = netease,
         bili = mock(BiliPlaybackUrls::class.java),
-        youtube = mock(YouTubePlaybackUrls::class.java)
+        youtube = mock(YouTubePlaybackUrls::class.java),
+        customPlayback = customPlayback
     )
 
     private companion object {
         const val CACHE_KEY = "netease-1-exhigh"
         const val NO_COPYRIGHT = """{"code":200,"data":[{"id":1,"url":null,"code":404}]}"""
         const val NO_URL = """{"code":200,"data":[{"id":1,"url":null,"code":200}]}"""
+        const val OFFICIAL = """{"code":200,"data":[{"id":1,"url":"https://official.example/song.mp3","code":200,"time":180000,"size":7000000,"br":320000}]}"""
         val SONG = SongItem(
             id = 1L,
             name = "Unavailable",

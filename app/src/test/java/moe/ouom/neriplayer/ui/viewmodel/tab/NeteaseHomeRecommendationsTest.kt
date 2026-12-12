@@ -285,7 +285,7 @@ class NeteaseHomeRecommendationsTest {
         )
 
         assertEquals(
-            listOf(NeteaseHomeSongSource.PERSONAL_RADAR),
+            emptyList<NeteaseHomeSongSource>(),
             songs
         )
         assertEquals(

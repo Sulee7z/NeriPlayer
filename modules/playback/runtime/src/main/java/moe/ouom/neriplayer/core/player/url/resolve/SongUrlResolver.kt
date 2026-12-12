@@ -151,7 +151,12 @@ internal class SongUrlResolver(
                 preferredQualityKey = listenTogetherStreams.listenTogetherPreferredQualityKey(song)
             )
         }
+        val preferCustomSources = !serverSong && !PlaybackMediaItemFactory.isBiliSource(song) &&
+            !PlaybackMediaItemFactory.isYouTubeSource(song) &&
+            (customPlatformKey(song) != null || !shouldDeferNeteaseAlternateSources) &&
+            netease.prefersCustomSources()
         if (
+            !preferCustomSources &&
             !serverSong && shouldUseDirectStreamShortcut(
                 forceRefresh = forceRefresh,
                 hasListenTogetherFallback = initialListenTogetherFallback != null
@@ -175,6 +180,7 @@ internal class SongUrlResolver(
             initialListenTogetherFallback = initialListenTogetherFallback,
             suppressListenTogetherResolverErrors = suppressListenTogetherResolverErrors,
             shouldDeferNeteaseAlternateSources = shouldDeferNeteaseAlternateSources,
+            preferCustomSources = preferCustomSources,
             retryBudget = retryBudget
         )
     }
@@ -194,6 +200,7 @@ internal class SongUrlResolver(
         initialListenTogetherFallback: SongUrlResult.Success?,
         suppressListenTogetherResolverErrors: Boolean,
         shouldDeferNeteaseAlternateSources: Boolean,
+        preferCustomSources: Boolean,
         retryBudget: SongUrlRetryBudget
     ): SongUrlResult {
         val isYouTubeTrack = PlaybackMediaItemFactory.isYouTubeSource(song)
@@ -203,7 +210,7 @@ internal class SongUrlResolver(
             youtubeQualityOverride = youtubeRecoveryStrategy?.preferredQualityOverride,
             youtubePreferM4aOverride = effectiveYouTubePreferM4a
         )
-        val primaryCachedResult = playbackUrlCache.tryReadVerifiedOfflineCacheResult(
+        val primaryCachedResult = if (preferCustomSources) null else playbackUrlCache.tryReadVerifiedOfflineCacheResult(
             cacheKey = cacheKey,
             song = song,
             forceRefresh = forceRefresh,
@@ -242,7 +249,7 @@ internal class SongUrlResolver(
             )
         }
         var prefetchConfirmedFailure = false
-        if (!forceRefresh && allowGenericPrefetchCache && !isYouTubeTrack) {
+        if (!preferCustomSources && !forceRefresh && allowGenericPrefetchCache && !isYouTubeTrack) {
             when (val prefetchedResult = genericUrlPrefetch.consume(cacheKey, song)) {
                 is SongUrlResult.Success -> {
                     bili.prepareBiliPlaybackSkipsForResolvedPlayback(song)

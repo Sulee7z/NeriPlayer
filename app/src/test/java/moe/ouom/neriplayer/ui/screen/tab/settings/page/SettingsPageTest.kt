@@ -177,7 +177,7 @@ class SettingsPageTest {
 
     @Test
     fun playHistorySyncSettingsOpenAccountsPage() {
-        listOf("netease_play_history_sync_enabled", "bili_play_history_sync_enabled").forEach { key ->
+        listOf("netease_play_history_sync_enabled", "netease_auto_sync_like_enabled", "bili_play_history_sync_enabled").forEach { key ->
             val setting = AutoSettingsMetadata.settings.first { it.keyName == key }
 
             assertEquals(SettingsPage.Accounts, setting.settingsPage())

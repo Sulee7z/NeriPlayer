@@ -24,6 +24,9 @@ package moe.ouom.neriplayer.data.settings
  */
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
@@ -33,8 +36,23 @@ import moe.ouom.neriplayer.common.logging.NPLogger
 // 避免 dataStore.data 持续抛 CorruptionException 使主界面陷入崩溃-重启循环
 val Context.dataStore by preferencesDataStore(
     name = "settings",
+    produceMigrations = { listOf(NeteaseHistorySyncMigration) },
     corruptionHandler = ReplaceFileCorruptionHandler {
         NPLogger.e("SettingsStore", "settings DataStore 损坏，已回退为空偏好", it)
         emptyPreferences()
     }
 )
+
+internal object NeteaseHistorySyncMigration : DataMigration<Preferences> {
+    private val legacy = booleanPreferencesKey("netease_scrobble_enabled")
+    private val current = booleanPreferencesKey("netease_play_history_sync_enabled")
+
+    override suspend fun shouldMigrate(currentData: Preferences) = currentData.contains(legacy)
+
+    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        this[current] = (this[current] ?: false) || (this[legacy] ?: false)
+        remove(legacy)
+    }
+
+    override suspend fun cleanUp() = Unit
+}

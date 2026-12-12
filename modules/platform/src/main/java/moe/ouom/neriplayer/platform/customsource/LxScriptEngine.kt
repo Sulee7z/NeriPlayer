@@ -41,7 +41,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
-import moe.ouom.neriplayer.network.http.readUtf8Bounded
+import moe.ouom.neriplayer.network.http.readBytesBounded
+import moe.ouom.neriplayer.network.http.readTextBounded
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import moe.ouom.neriplayer.common.logging.NPLogger
@@ -50,6 +51,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
+import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -209,7 +211,15 @@ class LxScriptEngine(
                 return ResolveResult(null, "脚本未声明平台: $source", transient = false)
             }
         }
-        val selectedQuality = selectCustomSourceQuality(quality, initResult?.sources?.get(source).orEmpty())
+        val trackQualities = musicInfo.optJSONObject("_types")
+        val declaredQualities = initResult?.sources?.get(source).orEmpty()
+        val availableQualities = if (trackQualities != null && trackQualities.length() > 0) {
+            declaredQualities.filter { trackQualities.has(it) }
+        } else declaredQualities
+        if (declaredQualities.isNotEmpty() && availableQualities.isEmpty()) {
+            return ResolveResult(null, "歌曲和音源没有共同音质: $source/$quality", transient = false)
+        }
+        val selectedQuality = selectCustomSourceQuality(quality, availableQualities)
             ?: return ResolveResult(null, "音质不支持: $source/$quality", transient = false)
         lastScriptError = null
 
@@ -373,12 +383,16 @@ class LxScriptEngine(
                 }
 
                 if (method != "GET" && method != "HEAD") {
-                    val bodyStr = options.optString("body", "")
-                    val contentType = options.optJSONObject("headers")
-                        ?.optString("Content-Type")
-                        ?.takeIf { it.isNotBlank() }
-                        ?: if (options.has("form")) "application/x-www-form-urlencoded" else "application/x-www-form-urlencoded"
-                    val body = bodyStr.toRequestBody(contentType.toMediaTypeOrNull())
+                    val contentType = builder.build().header("Content-Type") ?: "application/json"
+                    val body = if (options.optBoolean("formData")) {
+                        val fields = options.optJSONObject("body") ?: JSONObject()
+                        MultipartBody.Builder().setType(MultipartBody.FORM).apply {
+                            fields.keys().forEach { key -> addFormDataPart(key, fields.optString(key)) }
+                        }.build().also { builder.removeHeader("Content-Type") }
+                    } else if (options.has("bodyBase64")) {
+                        Base64.decode(options.getString("bodyBase64"), Base64.DEFAULT)
+                            .toRequestBody(contentType.toMediaTypeOrNull())
+                    } else options.optString("body", "").toRequestBody(contentType.toMediaTypeOrNull())
                     builder.method(method, body)
                 } else {
                     builder.method(method, null)
@@ -412,7 +426,11 @@ class LxScriptEngine(
                     override fun onResponse(call: Call, response: Response) {
                         httpCalls.remove(requestId)
                         response.use { r ->
-                            val bodyStr = try { r.body.readUtf8Bounded(4 * 1024 * 1024) } catch (error: IOException) {
+                            val binary = options.optBoolean("binary")
+                            val bodyStr = try {
+                                if (binary) Base64.encodeToString(r.body.readBytesBounded(4 * 1024 * 1024), Base64.NO_WRAP)
+                                else r.body.readTextBounded(4 * 1024 * 1024)
+                            } catch (error: IOException) {
                                 deliverHttp(requestId, error.message ?: "响应读取失败", null)
                                 return
                             }
@@ -426,6 +444,8 @@ class LxScriptEngine(
                                 put("statusMessage", r.message.ifBlank { "OK" })
                                 put("headers", headersObj)
                                 put("body", bodyStr)
+                                put("binary", binary)
+                                put("url", r.request.url.toString())
                                 put("ok", r.isSuccessful)
                             }
                             deliverHttp(requestId, error = null, resp = respObj)

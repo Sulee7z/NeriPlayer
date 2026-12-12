@@ -5,6 +5,7 @@ import android.content.res.Resources
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import moe.ouom.neriplayer.platform.netease.api.client.NeteaseApiException
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +14,18 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 
 class HomeViewModelHelpersTest {
+
+    @Test
+    fun `invalid personalized login is shown as login required without repeated guest requests`() = runTest {
+        var requests = 0
+        val result = fetchWithRetry<String>("daily") {
+            requests++
+            throw NeteaseApiException(301, "session expired")
+        }
+        assertEquals(1, requests)
+        assertEquals("${CoreCommonR.string.home_login_required}",
+            buildHomeErrorMessage((result as RetryLoadResult.Failure).throwable, context))
+    }
 
     private val resources: Resources = mock(Resources::class.java) { invocation ->
         if (invocation.method.name == "getString") invocation.arguments.joinToString("|") else null

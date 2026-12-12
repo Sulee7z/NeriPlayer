@@ -60,15 +60,28 @@ internal class NeteasePlaybackUrls(
         allowCustomSources: Boolean = true,
         forceRefresh: Boolean = false
     ): SongUrlResult = withContext(Dispatchers.IO) {
+        var triedCustom = false
+        var triedOtherPlatforms = false
+        val effectiveQuality = trafficAwarePlaybackQuality.effectiveNeteaseQuality()
+        val manager = customSourceManager().takeIf { allowCustomSources }
+        suspend fun custom(): SongUrlResult.Success? {
+            if (triedCustom) return null
+            triedCustom = true
+            return resolveNeteaseCustomAudio(song, manager, effectiveQuality, forceRefresh)
+        }
+        suspend fun otherPlatforms(): SongUrlResult.Success? {
+            if (triedOtherPlatforms) return null
+            triedOtherPlatforms = true
+            return resolveNeteaseOtherSourceAudio(song, manager, effectiveQuality, forceRefresh)
+        }
         try {
-            val effectiveQuality = trafficAwarePlaybackQuality.effectiveNeteaseQuality()
-            val manager = customSourceManager().takeIf { allowCustomSources }
             runCatchingNonCancellation { manager?.repository?.load() }
                 .onFailure { NPLogger.w("NERI-PlayerManager", "自定义音源索引不可用", it) }
             val customFirst = manager?.repository?.priorityMode?.value == true
             if (customFirst) {
-                resolveNeteaseCustomAudio(song, manager, effectiveQuality, forceRefresh)
-                    ?.let { return@withContext it }
+                custom()?.let { return@withContext it }
+                // LX tries the selected script's other declared platforms before abandoning it.
+                otherPlatforms()?.let { return@withContext it }
             }
             val qualityCandidates = buildNeteaseQualityCandidates(effectiveQuality)
             var previewFallback: SongUrlResult.Success? = null
@@ -143,12 +156,10 @@ internal class NeteasePlaybackUrls(
             }
 
             if (!customFirst) {
-                resolveNeteaseCustomAudio(song, manager, effectiveQuality, forceRefresh)
-                    ?.let { return@withContext it }
+                custom()?.let { return@withContext it }
             }
             if (allowCustomSources && (previewFallback != null || lastFailureReason != null || requiresLogin)) {
-                resolveNeteaseOtherSourceAudio(song, manager, effectiveQuality)
-                    ?.let { return@withContext it }
+                otherPlatforms()?.let { return@withContext it }
             }
             var searchedAutoBiliSource = false
             if (previewFallback != null ||
@@ -172,13 +183,8 @@ internal class NeteasePlaybackUrls(
             if (e is CancellationException) throw e
             NPLogger.e("NERI-PlayerManager", "Failed to get url", e)
             if (allowCustomSources) {
-                resolveNeteaseCustomAudio(song, customSourceManager(), trafficAwarePlaybackQuality.effectiveNeteaseQuality(), forceRefresh)
-                    ?.let { return@withContext it }
-                resolveNeteaseOtherSourceAudio(
-                    song,
-                    customSourceManager(),
-                    trafficAwarePlaybackQuality.effectiveNeteaseQuality()
-                )?.let { return@withContext it }
+                custom()?.let { return@withContext it }
+                otherPlatforms()?.let { return@withContext it }
             }
             resolveNeteaseAlternateSource(song, allowLocalFallback, allowAutoBiliFallback, deferAutoBiliAlternates)
                 ?.let { return@withContext it }
@@ -203,6 +209,13 @@ internal class NeteasePlaybackUrls(
         customSourceManager()?.let { manager ->
             manager.repository.load()
             manager.hasActiveNeteaseSource()
+        } == true
+    }.getOrDefault(false)
+
+    internal suspend fun prefersCustomSources(): Boolean = runCatchingNonCancellation {
+        customSourceManager()?.let { manager ->
+            manager.repository.load()
+            manager.repository.priorityMode.value && manager.hasActiveNeteaseSource()
         } == true
     }.getOrDefault(false)
 

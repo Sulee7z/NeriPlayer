@@ -75,11 +75,12 @@ internal suspend fun resolveNeteaseCustomAudio(
 internal suspend fun resolveNeteaseOtherSourceAudio(
     song: SongItem,
     manager: CustomSourceManager?,
-    quality: String
+    quality: String,
+    forceRefresh: Boolean = false
 ): SongUrlResult.Success? {
     manager ?: return null
     return try {
-        val url = manager.resolveNeteaseViaOtherPlatforms(song, quality)
+        val url = manager.resolveNeteaseViaOtherPlatforms(song, quality, forceRefresh)
         url?.let { customAudioResult(song, it, quality) }
     } catch (error: CancellationException) {
         throw error

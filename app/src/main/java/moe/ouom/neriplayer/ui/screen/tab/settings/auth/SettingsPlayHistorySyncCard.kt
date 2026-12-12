@@ -22,7 +22,6 @@ import moe.ouom.neriplayer.ui.screen.tab.settings.component.AutoSettingSpecSwitc
  */
 @Composable
 internal fun SettingsPlayHistorySyncCard(
-    neteaseSignedIn: Boolean,
     biliSignedIn: Boolean,
     highlightTargetId: String? = null,
     highlightPulse: Int = 0,
@@ -45,13 +44,6 @@ internal fun SettingsPlayHistorySyncCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             PlayHistorySyncSwitch(
-                setting = AutoSettingsSchema.playback.neteasePlayHistorySyncEnabled,
-                signedIn = neteaseSignedIn,
-                highlightTargetId = highlightTargetId,
-                highlightPulse = highlightPulse,
-                onHighlightFinished = onHighlightFinished
-            )
-            PlayHistorySyncSwitch(
                 setting = AutoSettingsSchema.playback.biliPlayHistorySyncEnabled,
                 signedIn = biliSignedIn,
                 highlightTargetId = highlightTargetId,
@@ -63,7 +55,7 @@ internal fun SettingsPlayHistorySyncCard(
 }
 
 @Composable
-private fun PlayHistorySyncSwitch(
+internal fun PlayHistorySyncSwitch(
     setting: AutoSettingSpec<Boolean>,
     signedIn: Boolean,
     highlightTargetId: String?,

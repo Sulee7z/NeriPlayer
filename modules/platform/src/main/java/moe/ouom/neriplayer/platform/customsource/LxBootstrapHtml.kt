@@ -138,17 +138,29 @@ private val LX_RUNTIME_JS = """
       binary: options.binary === true,
       body: undefined
     };
+    function hasContentType() {
+      return Object.keys(opt.headers).some(function (key) { return key.toLowerCase() === 'content-type'; });
+    }
+    function contentType() {
+      var key = Object.keys(opt.headers).find(function (key) { return key.toLowerCase() === 'content-type'; });
+      return key ? opt.headers[key] : '';
+    }
     if (options.form) {
       opt.body = Object.keys(options.form).map(function (k) {
         return encodeURIComponent(k) + '=' + encodeURIComponent(options.form[k]);
       }).join('&');
-      if (!opt.headers['Content-Type']) opt.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      if (!hasContentType()) opt.headers['Content-Type'] = 'application/x-www-form-urlencoded';
     } else if (options.body !== undefined && options.body !== null) {
-      if (typeof options.body === 'object') {
+      if (ArrayBuffer.isView(options.body) || options.body instanceof ArrayBuffer) {
+        var bytes = options.body instanceof ArrayBuffer ? new Uint8Array(options.body) : new Uint8Array(options.body.buffer, options.body.byteOffset, options.body.byteLength);
+        opt.bodyBase64 = bytesToB64(bytes);
+        if (!hasContentType()) opt.headers['Content-Type'] = 'application/octet-stream';
+      } else if (typeof options.body === 'object') {
         opt.body = JSON.stringify(options.body);
-        if (!opt.headers['Content-Type']) opt.headers['Content-Type'] = 'application/json';
+        if (!hasContentType()) opt.headers['Content-Type'] = 'application/json';
       } else {
-        opt.body = String(options.body);
+        if (!hasContentType() && opt.method === 'POST') opt.headers['Content-Type'] = 'application/json';
+        opt.body = contentType().indexOf('application/json') >= 0 ? JSON.stringify(options.body) : String(options.body);
       }
     }
     if (typeof options.timeout === 'number' && options.timeout > 0) {
@@ -157,7 +169,7 @@ private val LX_RUNTIME_JS = """
     if (options.formData) {
       opt.formData = true;
       opt.body = options.formData;
-      if (!opt.headers['Content-Type']) opt.headers['Content-Type'] = 'multipart/form-data';
+      if (!hasContentType()) opt.headers['Content-Type'] = 'multipart/form-data';
     }
 
     try {
@@ -191,20 +203,17 @@ private val LX_RUNTIME_JS = """
     }
     var resp = payload.response || {};
     var body = resp.body;
-    if (typeof body === 'string') {
-      try {
-        var ct = (resp.headers && (resp.headers['content-type'] || resp.headers['Content-Type'])) || '';
-        if (ct.indexOf('json') >= 0 || body.charAt(0) === '{' || body.charAt(0) === '[') {
-          body = JSON.parse(body);
-        }
-      } catch (e) {}
+    if (resp.binary) {
+      body = b64ToBytes(body);
+    } else if (typeof body === 'string') {
+      try { body = JSON.parse(body); } catch (e) {}
     }
     var lxResp = {
       statusCode: resp.statusCode,
       statusMessage: resp.statusMessage || 'OK',
       headers: resp.headers || {},
       body: body,
-      url: entry.url,
+      url: resp.url || entry.url,
       ok: resp.statusCode >= 200 && resp.statusCode < 300
     };
     if (entry.callback) entry.callback(null, lxResp, body);
@@ -329,6 +338,7 @@ private val LX_RUNTIME_JS = """
       },
       bufToString: function (buf, enc) {
         if (Array.isArray(buf) || ArrayBuffer.isView(buf)) {
+          if (enc === 'binary') return buf;
           if (enc === 'base64') return bytesToB64(new Uint8Array(buf));
           if (enc === 'hex') return bytesToHex(new Uint8Array(buf));
           return bytesToString(new Uint8Array(buf));

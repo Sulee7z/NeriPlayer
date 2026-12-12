@@ -43,18 +43,22 @@ import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.network.security.CustomSourceProxySelector
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import java.security.MessageDigest
 
 private const val TAG = "NERI-PlatformMatcher"
 
 /** 某个平台上与源曲目对应的原生曲目标识,及该平台解析可能需要的附加字段。 */
 data class PlatformMatch(
     val songmid: String,
-    val extra: Map<String, String> = emptyMap()
+    val extra: Map<String, String> = emptyMap(),
+    val qualityTypes: Map<String, Map<String, String>> = emptyMap()
 )
 
 object PlatformSongMatcher {
@@ -85,10 +89,11 @@ object PlatformSongMatcher {
         platform: String,
         name: String,
         artist: String,
-        durationMs: Long
+        durationMs: Long,
+        nativeId: String? = null
     ): PlatformMatch? {
         if (name.isBlank()) return null
-        val key = "$platform:${name.trim()}:${artist.trim()}:$durationMs"
+        val key = "$platform:${name.trim()}:${artist.trim()}:$durationMs:${nativeId.orEmpty()}"
         cache[key]?.let { entry ->
             val ttl = if (entry.match == null) 60_000L else CACHE_TTL_MS
             if (SystemClock.elapsedRealtime() - entry.ts < ttl) return entry.match
@@ -98,8 +103,8 @@ object PlatformSongMatcher {
             try {
                 when (platform) {
                     CustomAudioSource.LX_SOURCE_KUWO -> searchKuwo(name, artist, durationMs)
-                    CustomAudioSource.LX_SOURCE_KUGOU -> searchKugou(name, artist, durationMs)
-                    CustomAudioSource.LX_SOURCE_TENCENT -> searchTencent(name, artist, durationMs)
+                    CustomAudioSource.LX_SOURCE_KUGOU -> searchKugou(name, artist, durationMs, nativeId)
+                    CustomAudioSource.LX_SOURCE_TENCENT -> searchTencent(name, artist, durationMs, nativeId)
                     CustomAudioSource.LX_SOURCE_MIGU -> searchMigu(name, artist, durationMs)
                     else -> null
                 }
@@ -140,7 +145,7 @@ object PlatformSongMatcher {
     }
 
     // ---------------- 酷狗 ----------------
-    private suspend fun searchKugou(name: String, artist: String, durationMs: Long): PlatformMatch? {
+    private suspend fun searchKugou(name: String, artist: String, durationMs: Long, nativeId: String?): PlatformMatch? {
         val url = "https://songsearch.kugou.com/song_search_v2?keyword=${enc("$name $artist".trim())}" +
             "&page=1&pagesize=10&userid=0&clientver=&platform=WebFilter&filter=2&iscorrection=1&privilege_filter=0&area_code=1"
         val body = get(url) ?: return null
@@ -151,35 +156,55 @@ object PlatformSongMatcher {
         var bestScore = -1.0
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
+            if (nativeId != null && nativeId != item.optString("Audioid") &&
+                !listOf("FileHash", "HQFileHash", "SQFileHash", "ResFileHash").any {
+                    item.optString(it).equals(nativeId, ignoreCase = true)
+                }) continue
             val itemName = item.optString("SongName", item.optString("FileName"))
             val itemArtist = item.optString("SingerName")
             val score = scoreMatch(name, artist, itemName, itemArtist, durationMs, item.optLong("Duration", -1L) * 1000)
             if (score > bestScore) { bestScore = score; best = item }
         }
         if (best == null || bestScore < MATCH_THRESHOLD) return null
-        // 酷狗脚本一般用音频 hash 当原生 ID,优先取高品质 hash,回退标准 hash
-        val hash = best.optString("HQFileHash").ifBlank {
-            best.optString("SQFileHash").ifBlank { best.optString("FileHash") }
-        }
-        if (hash.isBlank()) return null
-        return PlatformMatch(hash, mapOf("hash" to hash, "album_id" to best.optString("AlbumID")))
+        return kugouLxMatch(best)
     }
 
     // ---------------- QQ音乐 ----------------
-    private suspend fun searchTencent(name: String, artist: String, durationMs: Long): PlatformMatch? {
-        val url = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298" +
-            "&new_json=1&remoteplace=txt.yqq.song&t=0&aggr=1&cr=1&catZhida=1&lossless=0" +
-            "&flag_qc=0&p=1&n=10&w=${enc("$name $artist".trim())}&g_tk=5381&loginUin=0&hostUin=0" +
-            "&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
-        val body = get(url) ?: return null
+    private suspend fun searchTencent(name: String, artist: String, durationMs: Long, nativeId: String?): PlatformMatch? {
+        val module = "music.search.SearchCgiService"
+        val data = JSONObject().apply {
+            put("comm", JSONObject().apply {
+                put("ct", "19"); put("cv", "2151"); put("uin", "0")
+                put("tmeAppID", "qqmusic"); put("tmeLoginType", 0)
+            })
+            put(module, JSONObject().apply {
+                put("module", module)
+                put("method", "DoSearchForQQMusicDesktop")
+                put("param", JSONObject().apply {
+                    put("grp", 1); put("num_per_page", 10); put("page_num", 1)
+                    put("query", "$name $artist".trim()); put("remoteplace", "txt.newclient.top")
+                    put("search_type", 0)
+                    put("searchid", java.util.UUID.randomUUID().toString().replace("-", "").uppercase() + "00000")
+                })
+            })
+        }.toString()
+        val request = Request.Builder().url("https://u.y.qq.com/cgi-bin/musics.fcg?sign=${lxTencentSearchSign(data)}")
+            .header("User-Agent", "QQMusic 14090508(android 12)")
+            .post(data.toRequestBody("application/json".toMediaType())).build()
+        val body = http.newCall(request).awaitResponse { response ->
+            if (response.isSuccessful) response.body.readUtf8Bounded(2 * 1024 * 1024) else null
+        } ?: return null
         val root = try { JSONObject(body) } catch (e: Exception) { return null }
-        val list = root.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list") ?: return null
+        val result = root.optJSONObject(module) ?: root.optJSONObject("req") ?: return null
+        if (root.optInt("code", -1) != 0 || result.optInt("code", -1) != 0) return null
+        val list = result.optJSONObject("data")?.optJSONObject("body")?.optJSONObject("song")?.optJSONArray("list") ?: return null
 
         var best: JSONObject? = null
         var bestScore = -1.0
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
-            val itemName = item.optString("songname").ifBlank { item.optString("name") }
+            if (nativeId != null && nativeId != item.optString("songmid").ifBlank { item.optString("mid") }) continue
+            val itemName = item.optString("title").ifBlank { item.optString("songname") }.ifBlank { item.optString("name") }
             val singers = item.optJSONArray("singer")
             val itemArtist = buildString {
                 if (singers != null) for (j in 0 until singers.length()) {
@@ -191,33 +216,45 @@ object PlatformSongMatcher {
             if (score > bestScore) { bestScore = score; best = item }
         }
         if (best == null || bestScore < MATCH_THRESHOLD) return null
-        val songmid = best.optString("songmid").ifBlank { best.optString("mid") }
-        return songmid.takeIf { it.isNotBlank() }?.let { PlatformMatch(it) }
+        return tencentLxMatch(best)
     }
 
     // ---------------- 咪咕 ----------------
     private suspend fun searchMigu(name: String, artist: String, durationMs: Long): PlatformMatch? {
         val switch = "%7B%22song%22%3A1%2C%22album%22%3A0%2C%22singer%22%3A0%2C%22tagSong%22%3A0" +
             "%2C%22mvSong%22%3A0%2C%22songlist%22%3A0%2C%22bestShow%22%3A1%7D"
-        val url = "https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do" +
-            "?isCopyright=1&isCorrect=1&pageNo=1&pageSize=10&searchSwitch=$switch&sort=0&text=${enc("$name $artist".trim())}"
-        val body = get(url) ?: return null
+        val query = "$name $artist".trim()
+        val timestamp = System.currentTimeMillis().toString()
+        val deviceId = "963B7AA0D21511ED807EE5846EC87D20"
+        val sign = MessageDigest.getInstance("MD5")
+            .digest("${query}6cdc72a439cef99a3418d2a78aa28c73yyapp2d16148780a1dcc7408e06336b98cfd50$deviceId$timestamp".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val url = "https://jadeite.migu.cn/music_search/v3/search/searchAll" +
+            "?isCopyright=1&isCorrect=0&pageNo=1&pageSize=10&searchSwitch=$switch&sort=0&sid=USS&text=${enc(query)}"
+        val body = get(url, mapOf("uiVersion" to "A_music_3.6.1", "deviceId" to deviceId,
+            "timestamp" to timestamp, "sign" to sign, "channel" to "0146921")) ?: return null
         val root = try { JSONObject(body) } catch (e: Exception) { return null }
-        val list = root.optJSONObject("songResultData")?.optJSONArray("result") ?: return null
+        val result = root.optJSONObject("songResultData") ?: return null
+        val groups = result.optJSONArray("resultList")
+        val list = if (groups != null) org.json.JSONArray().apply {
+            for (i in 0 until groups.length()) {
+                val group = groups.optJSONArray(i) ?: continue
+                for (j in 0 until group.length()) put(group.optJSONObject(j) ?: continue)
+            }
+        } else result.optJSONArray("result") ?: return null
 
         var best: JSONObject? = null
         var bestScore = -1.0
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
-            val itemName = item.optString("songName")
-            val singers = item.optJSONArray("singers")
+            val itemName = item.optString("name").ifBlank { item.optString("songName") }
+            val singers = item.optJSONArray("singerList") ?: item.optJSONArray("singers")
             val itemArtist = singers?.optJSONObject(0)?.optString("name") ?: ""
             val score = scoreMatch(name, artist, itemName, itemArtist, durationMs, -1L)
             if (score > bestScore) { bestScore = score; best = item }
         }
         if (best == null || bestScore < MATCH_THRESHOLD) return null
-        val copyrightId = best.optString("copyrightId").ifBlank { best.optString("id") }
-        return copyrightId.takeIf { it.isNotBlank() }?.let { PlatformMatch(it) }
+        return miguLxMatch(best)
     }
 
     // ---------------- 打分 ----------------
@@ -283,10 +320,11 @@ object PlatformSongMatcher {
         return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
     }
 
-    private suspend fun get(url: String): String? {
+    private suspend fun get(url: String, headers: Map<String, String> = emptyMap()): String? {
         val req = Request.Builder().url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json, text/plain, */*")
+            .apply { headers.forEach { (name, value) -> header(name, value) } }
             .build()
         return http.newCall(req).awaitResponse { resp ->
             if (!resp.isSuccessful) null else resp.body.readUtf8Bounded(2 * 1024 * 1024)

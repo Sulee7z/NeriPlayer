@@ -49,6 +49,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.platform.netease.api.client.mergeNeteaseSessionCookies
+import moe.ouom.neriplayer.platform.netease.api.client.NeteaseApiException
 import moe.ouom.neriplayer.data.model.bilibili.music.BiliMusicHotVideo
 import moe.ouom.neriplayer.data.model.bilibili.music.BiliMusicRankPeriod
 import moe.ouom.neriplayer.data.model.bilibili.music.BiliMusicRankSong
@@ -69,10 +70,9 @@ import kotlin.time.Duration.Companion.milliseconds
 private const val TAG = "NERI-HomeVM"
 private const val HOME_NETEASE_SONG_LIMIT = 30
 private const val HOME_NETEASE_PLAYLIST_LIMIT = 30
-/** 二级页每次进入都重新请求，取比首页更多的条目。 */
+/** 公开列表取更多条目；个人推荐与首页短暂共用服务端批次。 */
 private const val HOME_FULL_SONG_LIMIT = 100
 private const val HOME_FULL_PLAYLIST_LIMIT = 100
-private const val HOME_PRIVATE_FM_MAX_BATCHES = 10
 private const val HOME_MAX_FAILURE_BEFORE_WARNING = 3
 private const val HOME_INITIAL_LOAD_DEFER_MS = 250L
 private const val HOME_SECTION_LOAD_PARALLELISM = 6
@@ -471,7 +471,7 @@ class HomeViewModel @JvmOverloads constructor(
                     refreshYtMusicHome()
                 } else if (wasInternational) {
                     homeRecommendationsBootstrapped = true
-                    refreshNeteaseHome()
+                    refreshNeteaseHome(refreshPersonalSongs = false)
                 }
             }
         }
@@ -537,8 +537,13 @@ class HomeViewModel @JvmOverloads constructor(
                     _uiState.value = _uiState.value.copy(hasLogin = nextHasLogin)
                 }
                 if (accountContextChanged) {
+                    radarSongsJob?.cancel()
                     _uiState.update { state ->
-                        state.copy(radarPlaylists = HomeSectionState())
+                        state.copy(
+                            radarPlaylists = HomeSectionState(),
+                            radarSongSections = createSongSections(NeteaseHomeRadarSongSources, nextHasLogin, loading = true),
+                            playlistSections = createPlaylistSections(nextHasLogin, loading = true)
+                        )
                     }
                 }
                 if (firstHomeSource.isCompleted &&
@@ -558,7 +563,7 @@ class HomeViewModel @JvmOverloads constructor(
             firstHomeSource.await()
             if (!homeRecommendationsBootstrapped) {
                 homeRecommendationsBootstrapped = true
-                refreshNeteaseHome()
+                refreshNeteaseHome(refreshPersonalSongs = false)
             }
             // 非国际化首页按保存的开关独立加载 B 站音乐模块
             loadBiliMusicHome(force = false)
@@ -785,10 +790,14 @@ class HomeViewModel @JvmOverloads constructor(
     }
 
     fun refreshNeteaseHome() {
+        refreshNeteaseHome(refreshPersonalSongs = true)
+    }
+
+    private fun refreshNeteaseHome(refreshPersonalSongs: Boolean) {
         if (!firstHomeSource.isCompleted || offlineMode || _uiState.value.internationalizationEnabled) return
         homeRecommendationsBootstrapped = true
         refreshRecommend()
-        loadHomeRecommendations(force = true)
+        loadHomeRecommendations(force = true, refreshPersonalSongs = refreshPersonalSongs)
         refreshRadarPlaylists()
         loadBiliMusicHomeCoalesced()
     }
@@ -831,7 +840,7 @@ class HomeViewModel @JvmOverloads constructor(
         }
     }
 
-    private fun loadHomeRecommendations(force: Boolean = false) {
+    private fun loadHomeRecommendations(force: Boolean = false, refreshPersonalSongs: Boolean = false) {
         if (offlineMode) return
 
         val state = _uiState.value
@@ -843,7 +852,7 @@ class HomeViewModel @JvmOverloads constructor(
             if (alreadyLoaded || loading) return
         }
 
-        refreshRadarSongs()
+        refreshRadarSongs(refreshPersonalSongs)
         refreshHotSongs()
     }
 
@@ -889,9 +898,10 @@ class HomeViewModel @JvmOverloads constructor(
     }
 
     /** 刷新首页雷达歌曲板块，保留各来源独立的加载和错误状态 */
-    private fun refreshRadarSongs() {
+    private fun refreshRadarSongs(refreshPersonalSongs: Boolean) {
         if (offlineMode) return
 
+        radarSongsJob?.cancel()
         val sources = availableNeteaseHomeSongSources(
             candidates = NeteaseHomeRadarSongSources,
             hasLogin = hasRecommendLogin
@@ -901,7 +911,7 @@ class HomeViewModel @JvmOverloads constructor(
             return
         }
         NPLogger.d(TAG, "refreshRadarSongs start: sources=$sources")
-        radarSongsJob?.cancel()
+        val requestContext = neteaseRadarCacheContext(repo.getCookiesOnce())
         _uiState.update { state ->
             state.copy(
                 radarSongSections = buildSongSectionsForRefresh(
@@ -915,8 +925,9 @@ class HomeViewModel @JvmOverloads constructor(
             homeSectionLoadCoordinator.load(
                 group = HomeSectionLoadGroup.RADAR_SONGS,
                 sources = sources,
-                fetch = { source -> fetchSongSection("refreshRadarSongs", source) }
+                fetch = { source -> fetchSongSection("refreshRadarSongs", source, refreshPersonalSongs) }
             ) { section ->
+                if (requestContext != neteaseRadarCacheContext(repo.getCookiesOnce())) return@load
                 _uiState.update { state ->
                     state.copy(
                         radarSongSections = replaceSongSection(
@@ -1062,22 +1073,24 @@ class HomeViewModel @JvmOverloads constructor(
 
     private suspend fun parseSongsOnWorker(
         raw: String,
-        limit: Int = HOME_NETEASE_SONG_LIMIT
+        limit: Int = HOME_NETEASE_SONG_LIMIT,
+        source: NeteaseHomeSongSource? = null
     ): List<SongItem> =
         withContext(Dispatchers.Default) {
-            parseNeteaseHomeSongs(raw, limit = limit)
+            parseNeteaseHomeSongs(raw, limit = limit, source = source)
         }
 
     private suspend fun fetchSongSection(
         name: String,
-        source: NeteaseHomeSongSource
+        source: NeteaseHomeSongSource,
+        refreshPersonalSongs: Boolean = false
     ): HomeNeteaseSongSectionState {
         return when (
             val result = fetchWithRetry(
                 name = "$name/$source",
                 maxAttempts = homeSongFetchAttemptCount(source)
             ) {
-                fetchSongSource(source)
+                fetchSongSource(source, refreshPersonalSongs)
             }
         ) {
             is RetryLoadResult.Success -> {
@@ -1153,15 +1166,20 @@ class HomeViewModel @JvmOverloads constructor(
      */
     suspend fun fetchFullSongSection(
         source: NeteaseHomeSongSource
+    ): Result<List<SongItem>> = fetchFullSongSection(source, forceRefresh = false)
+
+    suspend fun fetchFullSongSection(
+        source: NeteaseHomeSongSource,
+        forceRefresh: Boolean
     ): Result<List<SongItem>> {
         return runCatching {
-            if (source == NeteaseHomeSongSource.PRIVATE_FM) {
-                fetchPrivateFmSongs()
+            if (source.requiresLogin) {
+                fetchPersonalSongSnapshot(source, forceRefresh)
             } else {
                 val raw = withContext(Dispatchers.IO) {
                     fetchFullSongSourceRaw(source)
                 }
-                parseSongsOnWorker(raw, limit = HOME_FULL_SONG_LIMIT)
+                parseSongsOnWorker(raw, limit = HOME_FULL_SONG_LIMIT, source = source)
             }
         }
     }
@@ -1242,14 +1260,11 @@ class HomeViewModel @JvmOverloads constructor(
                 n = HOME_FULL_SONG_LIMIT,
                 s = 0
             )
-            NeteaseHomeSongSource.PERSONAL_RADAR -> client.getPlaylistDetail(
+            NeteaseHomeSongSource.PERSONAL_RADAR -> client.getPersonalRadarSongs(
                 playlistId = NETEASE_PRIVATE_RADAR_PLAYLIST_ID,
-                n = HOME_FULL_SONG_LIMIT,
-                s = 0
+                limit = HOME_FULL_SONG_LIMIT
             )
-            NeteaseHomeSongSource.DAILY_RECOMMEND -> client.getDailyRecommendedSongs(
-                afresh = true
-            )
+            NeteaseHomeSongSource.DAILY_RECOMMEND -> client.getDailyRecommendedSongs()
             NeteaseHomeSongSource.PRIVATE_FM -> client.getPersonalFmSongs()
             NeteaseHomeSongSource.PERSONALIZED_NEW_SONGS -> client.getPersonalizedNewSongs(
                 limit = HOME_FULL_SONG_LIMIT,
@@ -1268,14 +1283,14 @@ class HomeViewModel @JvmOverloads constructor(
         }
     }
 
-    private suspend fun fetchSongSource(source: NeteaseHomeSongSource): List<SongItem> {
-        if (source == NeteaseHomeSongSource.PRIVATE_FM) {
-            return fetchPrivateFmSongs()
+    private suspend fun fetchSongSource(source: NeteaseHomeSongSource, refreshPersonalSongs: Boolean): List<SongItem> {
+        if (source.requiresLogin) {
+            return fetchPersonalSongSnapshot(source, forceRefresh = refreshPersonalSongs).take(HOME_NETEASE_SONG_LIMIT)
         }
         val raw = withContext(Dispatchers.IO) {
             fetchSongSourceRaw(source)
         }
-        return parseSongsOnWorker(raw)
+        return parseSongsOnWorker(raw, source = source)
     }
 
     /** 将首页来源的请求参数集中在一起，避免登录态契约在调用点分散 */
@@ -1286,14 +1301,11 @@ class HomeViewModel @JvmOverloads constructor(
                 n = HOME_NETEASE_SONG_LIMIT,
                 s = 0
             )
-            NeteaseHomeSongSource.PERSONAL_RADAR -> client.getPlaylistDetail(
+            NeteaseHomeSongSource.PERSONAL_RADAR -> client.getPersonalRadarSongs(
                 playlistId = NETEASE_PRIVATE_RADAR_PLAYLIST_ID,
-                n = HOME_NETEASE_SONG_LIMIT,
-                s = 0
+                limit = HOME_NETEASE_SONG_LIMIT
             )
-            NeteaseHomeSongSource.DAILY_RECOMMEND -> client.getDailyRecommendedSongs(
-                afresh = true
-            )
+            NeteaseHomeSongSource.DAILY_RECOMMEND -> client.getDailyRecommendedSongs()
             NeteaseHomeSongSource.PRIVATE_FM -> client.getPersonalFmSongs()
             NeteaseHomeSongSource.PERSONALIZED_NEW_SONGS -> client.getPersonalizedNewSongs(
                 limit = HOME_NETEASE_SONG_LIMIT,
@@ -1312,27 +1324,24 @@ class HomeViewModel @JvmOverloads constructor(
         }
     }
 
-    private suspend fun fetchPrivateFmSongs(): List<SongItem> {
-        var songs = emptyList<SongItem>()
-        for (batchIndex in 0 until HOME_PRIVATE_FM_MAX_BATCHES) {
+    private suspend fun fetchPersonalSongSnapshot(
+        source: NeteaseHomeSongSource,
+        forceRefresh: Boolean
+    ): List<SongItem> {
+        val cookies = repo.getCookiesOnce()
+        check(!cookies["MUSIC_U"].isNullOrBlank()) { "请先登录网易云音乐" }
+        val account = neteaseRadarCacheContext(cookies)
+        val songs = neteaseHomeSongSnapshots.getOrLoad(account, source, forceRefresh) {
             val raw = withContext(Dispatchers.IO) {
-                client.getPersonalFmSongs()
+                check(repo.withCurrentCookiesIfMatches(cookies) { current -> client.setPersistedCookies(current) }) {
+                    "网易云账号已切换"
+                }
+                fetchFullSongSourceRaw(source)
             }
-            val batch = parseSongsOnWorker(raw)
-            if (batch.isEmpty()) break
-
-            val merged = appendUniqueNeteaseHomeSongs(
-                current = songs,
-                next = batch,
-                limit = HOME_NETEASE_SONG_LIMIT
-            )
-            if (merged.size == songs.size) {
-                NPLogger.d(TAG, "private FM returned no new songs at batch=$batchIndex")
-                break
-            }
-            songs = merged
-            if (songs.size >= HOME_NETEASE_SONG_LIMIT) break
+            check(account == neteaseRadarCacheContext(repo.getCookiesOnce())) { "网易云账号已切换" }
+            parseSongsOnWorker(raw, limit = HOME_FULL_SONG_LIMIT, source = source)
         }
+        check(account == neteaseRadarCacheContext(repo.getCookiesOnce())) { "网易云账号已切换" }
         return songs
     }
 
@@ -1446,6 +1455,7 @@ internal suspend fun <T> fetchWithRetry(
             return RetryLoadResult.Success(items)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
+            if (e is NeteaseApiException) return RetryLoadResult.Failure(e)
             lastError = e
             NPLogger.w(
                 TAG,
@@ -1461,6 +1471,9 @@ internal fun buildHomeErrorMessage(error: Throwable, context: Context): String =
 
 internal fun buildHomeErrorText(error: Throwable): UiText {
     return when {
+        error is NeteaseApiException && error.code in setOf(301, 401, 50000005) ->
+            feedbackText(CoreCommonR.string.home_login_required)
+        error is NeteaseApiException -> feedbackText(CoreCommonR.string.error_api_code, error.code)
         error is IOException -> feedbackText(
             CoreCommonR.string.home_error_network,
             error.messageOrTypeName()

@@ -30,17 +30,12 @@ import android.content.Context
 import android.os.SystemClock
 import moe.ouom.neriplayer.network.http.readTextBounded
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.data.model.SongItem
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import moe.ouom.neriplayer.network.http.awaitResponse
@@ -48,7 +43,7 @@ import moe.ouom.neriplayer.network.http.awaitResponse
 private const val TAG = "NERI-CustomSourceMgr"
 /** LX Mobile 只在候选源之间切换，不对每个平台连续做长随机退避。 */
 private const val MAX_RESOLVE_RETRIES = 0
-private const val CUSTOM_SOURCE_TIMEOUT_MS = 8_000L
+private const val CUSTOM_SOURCE_TIMEOUT_MS = 15_000L
 private const val OTHER_SOURCE_SEARCH_TIMEOUT_MS = 8_000L
 
 /** 解析成功 URL 的内存缓存时长: 短 TTL 即可覆盖"同一首重播/seek 刷新"的热点场景 */
@@ -62,7 +57,7 @@ class CustomSourceManager(
     // 多源共存:每个启用音源各持有一个引擎,按 id 缓存
     private val engines = HashMap<String, LxScriptEngine>()
     /** 对齐 LX Mobile 的 getOtherSourcePromises，避免预取和首播重复跑同一轮脚本。 */
-    private val inFlightNetease = ConcurrentHashMap<String, CompletableDeferred<String?>>()
+    private val inFlightNetease = CustomSourceRequests()
 
     private data class CachedUrl(val url: String, val ts: Long)
     private val urlCache = ConcurrentHashMap<String, CachedUrl>()
@@ -103,21 +98,8 @@ class CustomSourceManager(
             return resolveNeteaseUrlInternal(song, neteaseQualityKey, forceRefresh = true)
         }
         val requestKey = "${repository.activeSources.map { it.id }}:${song.channelId}:${song.audioId}:${song.id}:$neteaseQualityKey"
-        inFlightNetease[requestKey]?.let { return it.await() }
-        val request = CompletableDeferred<String?>()
-        val existing = inFlightNetease.putIfAbsent(requestKey, request)
-        if (existing != null) return existing.await()
-        return try {
+        return inFlightNetease.resolve(requestKey) {
             resolveNeteaseUrlInternal(song, neteaseQualityKey, forceRefresh = false)
-                .also { request.complete(it) }
-        } catch (error: CancellationException) {
-            request.cancel()
-            throw error
-        } catch (error: Throwable) {
-            request.completeExceptionally(error)
-            throw error
-        } finally {
-            inFlightNetease.remove(requestKey, request)
         }
     }
 
@@ -141,7 +123,7 @@ class CustomSourceManager(
             return cached
         }
 
-        val baseMusicInfo = buildMusicInfo(song)
+        val baseMusicInfo = buildLxMusicInfo(song)
 
         for (active in actives) {
             if (!supportsPlatform(active, CustomAudioSource.LX_SOURCE_NETEASE)) continue
@@ -188,9 +170,9 @@ class CustomSourceManager(
      * 用指定平台的原生 ID 让自定义音源脚本解析播放地址。
      *
      * 与 LX Mobile 的 getOtherSource 思路一致: app 层负责搜索目标平台的原生 ID,
-     * 脚本只负责用该 ID 解析 URL。不受脚本 inited 声明的平台限制。
+     * 脚本只负责用该 ID 解析 URL，候选限定在脚本 inited 声明的平台内。
      *
-     * @param nativeId 目标平台的原生曲目 ID (QQ songmid / 酷我 rid / 酷狗 hash / 咪咕 copyrightId)
+     * @param nativeId 目标平台的原生曲目 ID，旧酷狗收藏允许传 hash 后补全 Audioid。
      * @param extra 该平台解析可能需要的附加字段 (如酷狗的 hash / album_id)
      */
     suspend fun resolveSongByPlatform(
@@ -200,7 +182,8 @@ class CustomSourceManager(
         extra: Map<String, String> = emptyMap(),
         qualityKey: String,
         cachePrefix: String = "platform",
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        platformMatch: PlatformMatch? = null
     ): String? {
         if (nativeId.isBlank()) return null
         repository.load()
@@ -212,10 +195,13 @@ class CustomSourceManager(
         if (forceRefresh) urlCache.remove(cacheKey)
         readUrlCache(cacheKey)?.let { return it }
 
-        val baseInfo = buildMusicInfo(song).apply {
-            put("songmid", nativeId)
-            put("id", nativeId)
-            put("source", platformKey)
+        // Older saved platform songs contain only the native ID. Enrich only an exact ID match.
+        val match = platformMatch ?: if (platformKey == "tx" || platformKey == "kg") {
+            withTimeoutOrNull(OTHER_SOURCE_SEARCH_TIMEOUT_MS) {
+                PlatformSongMatcher.findNativeId(platformKey, song.name, song.artist, song.durationMs, nativeId)
+            }
+        } else null
+        val baseInfo = buildLxMusicInfo(song, platformKey, nativeId, match).apply {
             extra.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
         }
 
@@ -242,14 +228,15 @@ class CustomSourceManager(
     /**
      * 网易云歌曲自动切换其它音乐平台 (类似 LX 的 getOtherSource)。
      *
-     * 按 QQ音乐 -> 酷我 -> 酷狗 -> 咪咕 顺序, 用 [PlatformSongMatcher] 按歌名+歌手
+     * 按 酷我 -> 酷狗 -> QQ音乐 -> 咪咕 顺序, 用 [PlatformSongMatcher] 按歌名+歌手
      * 搜索目标平台的原生 ID, 再交给自定义音源脚本解析播放地址。任一平台命中即返回。
      *
      * @return 播放 URL; 全部失败或无可用脚本返回 null
      */
     suspend fun resolveNeteaseViaOtherPlatforms(
         song: SongItem,
-        qualityKey: String
+        qualityKey: String,
+        forceRefresh: Boolean = false
     ): String? {
         if (song.name.isBlank()) return null
         repository.load()
@@ -264,20 +251,9 @@ class CustomSourceManager(
             CustomAudioSource.LX_SOURCE_TENCENT,
             CustomAudioSource.LX_SOURCE_MIGU
         ).filter { platform -> activeSources.any { supportsPlatform(it, platform) } }
-        val matches = withTimeoutOrNull(OTHER_SOURCE_SEARCH_TIMEOUT_MS) {
-            coroutineScope {
-                platformOrder.map { platform ->
-                    async(Dispatchers.IO) {
-                        platform to PlatformSongMatcher.findNativeId(
-                            platform = platform,
-                            name = song.name,
-                            artist = song.artist,
-                            durationMs = song.durationMs
-                        )
-                    }
-                }.awaitAll()
-            }
-        }.orEmpty()
+        val matches = searchCustomSourcePlatforms(platformOrder, OTHER_SOURCE_SEARCH_TIMEOUT_MS) { platform ->
+            PlatformSongMatcher.findNativeId(platform, song.name, song.artist, song.durationMs)
+        }
 
         for ((platform, match) in matches) {
             if (match == null) continue
@@ -288,7 +264,8 @@ class CustomSourceManager(
                 extra = match.extra,
                 qualityKey = qualityKey,
                 cachePrefix = "auto",
-                forceRefresh = false
+                forceRefresh = forceRefresh,
+                platformMatch = match
             )
             if (!url.isNullOrBlank()) {
                 NPLogger.i(
@@ -394,8 +371,7 @@ class CustomSourceManager(
      * 端到端诊断:用当前启用音源真实解析一首示例网易云歌曲,返回可读结果。
      * 供设置页"测试"按钮使用,无需 logcat 即可看到失败原因。
      */
-    // 几首常年在架的热门网易云歌曲,用于测试解析(避免用无效 ID 误报 404)
-    private val sampleNeteaseIds = listOf(186016L, 347230L, 1974443814L, 25906124L)
+    private val diagnosticSong = SongItem(186016L, "晴天", "周杰伦", "叶惠美", 18905L, 269000L, null)
 
     suspend fun diagnoseActiveNetease(): String {
         val active = repository.activeSource ?: return "请先启用一个音源"
@@ -426,26 +402,13 @@ class CustomSourceManager(
             "$k: ${v.joinToString(",")}"
         }.ifBlank { "(无)" }
         val hasNetease = init.sources.containsKey(CustomAudioSource.LX_SOURCE_NETEASE)
-        val looksLikeFallback = init.sources.keys == setOf(CustomAudioSource.LX_SOURCE_KUWO) &&
-            init.sources[CustomAudioSource.LX_SOURCE_KUWO] == listOf("128k")
-
-        // 依次尝试几首热门歌曲,任一成功即算通过(网易云本源)
-        var lastDetail = "无"
+        var lastDetail = "未声明网易云平台"
         var success = false
         if (hasNetease) {
-            for (id in sampleNeteaseIds) {
-                val musicInfo = JSONObject().apply {
-                    put("songmid", id)
-                    put("id", id)
-                    put("name", "测试歌曲")
-                    put("singer", "测试")
-                    put("albumName", "")
-                    put("source", CustomAudioSource.LX_SOURCE_NETEASE)
-                }
-                val result = eng.resolve(source = CustomAudioSource.LX_SOURCE_NETEASE, quality = "320k", musicInfo = musicInfo)
-                lastDetail = result.detail
-                if (result.url != null) { success = true; break }
-            }
+            val result = eng.resolve(source = CustomAudioSource.LX_SOURCE_NETEASE, quality = "320k",
+                musicInfo = buildLxMusicInfo(diagnosticSong))
+            lastDetail = result.detail
+            success = result.url != null
         }
 
         // 对脚本声明的其它平台逐一跑一遍"搜索匹配原生ID + 解析"全链路,
@@ -458,16 +421,10 @@ class CustomSourceManager(
             for ((name, artist) in crossPlatformSamples) {
                 val match = PlatformSongMatcher.findNativeId(platform, name, artist, -1L)
                 if (match != null) {
-                    val musicInfo = JSONObject().apply {
-                        put("songmid", match.songmid)
-                        put("id", match.songmid)
-                        put("name", name)
-                        put("singer", artist)
-                        put("albumName", "")
-                        put("source", platform)
-                        match.extra.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
-                    }
+                    val sample = SongItem(0L, name, artist, "", 0L, 0L, null)
+                    val musicInfo = buildLxMusicInfo(sample, platform, match.songmid, match)
                     val result = eng.resolve(source = platform, quality = "320k", musicInfo = musicInfo)
+                    if (result.url != null) success = true
                     matchedLine = if (result.url != null) {
                         "$platform: 搜到「$name」(原生id=${match.songmid}),解析成功"
                     } else {
@@ -487,14 +444,12 @@ class CustomSourceManager(
 
         val hint = buildString {
             when {
-                looksLikeFallback ->
-                    append("\n⚠ 疑似配置拉取失败,回退默认(仅酷我128k)。多为 npm 源在国内被墙,换网络/代理再试。")
                 success ->
-                    append("\n✅ 音源可用!直接开启「自定义音源优先」播放真实歌曲即可。")
+                    append("\n测试曲目已取得播放地址。启用音源并打开「自定义音源优先」后，按声明的平台解析；当前平台失败时匹配其它平台。")
                 !hasNetease ->
-                    append("\n⚠ 该源不支持网易云(wy),无法用于本 App 的网易云歌曲。")
+                    append("\n该源通过其它平台匹配网易云歌曲。本次测试未取得播放地址，失败原因见上方。")
                 else ->
-                    append("\nℹ 示例歌曲在音源服务器上暂无资源(如 404),不代表音源不可用——实际播放真实歌曲时会用真实 ID,可直接试播。")
+                    append("\n脚本已运行，但本次测试未取得播放地址。请核对上方服务响应与脚本解析错误。")
             }
         }
 
@@ -508,7 +463,8 @@ class CustomSourceManager(
     suspend fun warmActive() {
         repository.load()
         repository.activeSources.forEach { active ->
-            runCatching { ensureEngine(active) }
+            try { ensureEngine(active) } catch (error: CancellationException) { throw error }
+            catch (error: Exception) { NPLogger.w(TAG, "音源预热失败: ${active.name}", error) }
         }
     }
 
@@ -564,47 +520,6 @@ class CustomSourceManager(
             engines[source.id] = eng
             eng
         }
-    }
-
-    /**
-     * 构建符合 LX Mobile toOldMusicInfo 格式的 musicInfo。
-     * 严格对齐 lx-music-mobile 源码 (src/utils/index.ts toOldMusicInfo + src/types/music.d.ts):
-     * - types:  [{type: '128k'}, {type: '320k'}, ...]   (MusicQualityType 对象数组)
-     * - _types: { '128k': {...}, '320k': {...}, ... }    (统一音质 map)
-     * - 音质 key 使用 LX 统一音质(128k/320k/flac/flac24bit), 与脚本声明的一致
-     */
-    private fun buildMusicInfo(song: SongItem): JSONObject {
-        val interval = formatDurationToLxInterval(song.durationMs)
-        // 与 lx-music-mobile supportQualitys.wy 一致
-        val lxQualities = listOf("128k", "320k", "flac", "flac24bit")
-        val types = JSONArray().apply {
-            lxQualities.forEach { q -> put(JSONObject().put("type", q)) }
-        }
-        val qualityTypes = JSONObject().apply {
-            lxQualities.forEach { q -> put(q, JSONObject()) }
-        }
-        return JSONObject().apply {
-            put("songmid", song.id.toString())
-            put("id", song.id.toString())
-            put("name", song.name)
-            put("singer", song.artist)
-            put("source", CustomAudioSource.LX_SOURCE_NETEASE)
-            put("albumName", song.album)
-            put("albumId", song.albumId.toString())
-            put("interval", interval)
-            put("img", song.coverUrl ?: "")
-            put("typeUrl", JSONObject())
-            put("types", types)
-            put("_types", qualityTypes)
-        }
-    }
-
-    private fun formatDurationToLxInterval(durationMs: Long): String {
-        if (durationMs <= 0L) return ""
-        val totalSec = durationMs / 1000
-        val min = totalSec / 60
-        val sec = totalSec % 60
-        return "$min:${sec.toString().padStart(2, '0')}"
     }
 
     companion object {

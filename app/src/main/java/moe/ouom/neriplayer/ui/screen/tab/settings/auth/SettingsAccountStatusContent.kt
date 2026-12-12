@@ -141,12 +141,27 @@ internal fun SettingsLoginExpandedContent(
             ),
             onLogin = controller.actions::openPlatformLogin,
             onManageSaved = controller.actions::openPlatformSavedAuthorization,
+            accountSettings = { platform ->
+                if (platform == SettingsAccountPlatform.Netease) {
+                    listOf(
+                        moe.ouom.neriplayer.data.settings.AutoSettingsSchema.playback.neteasePlayHistorySyncEnabled,
+                        moe.ouom.neriplayer.data.settings.AutoSettingsSchema.playback.neteaseAutoSyncLikeEnabled
+                    ).forEach { setting ->
+                        PlayHistorySyncSwitch(
+                            setting = setting,
+                            signedIn = netease.hasSavedCookies,
+                            highlightTargetId = highlightTargetId,
+                            highlightPulse = highlightPulse,
+                            onHighlightFinished = onHighlightFinished
+                        )
+                    }
+                }
+            },
             highlightTargetId = highlightTargetId,
             highlightPulse = highlightPulse,
             onHighlightFinished = onHighlightFinished
         )
         SettingsPlayHistorySyncCard(
-            neteaseSignedIn = netease.hasSavedCookies,
             biliSignedIn = bili.hasSavedCookies,
             highlightTargetId = highlightTargetId,
             highlightPulse = highlightPulse,

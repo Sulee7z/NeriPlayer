@@ -20,7 +20,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.io.File
 
-/** Serializes start/play and like/unlike without blocking playback or local commits. */
+/** Serializes like/unlike without blocking local commits; legacy play events are discarded. */
 class NeteaseFeedbackRepository(
     context: Context,
     scope: CoroutineScope,
@@ -101,6 +101,8 @@ class NeteaseFeedbackRepository(
         submit(Event(song, "", accountKey(), like = like))
 
     private fun submit(event: Event) {
+        // Playback history is owned by PlatformPlayHistoryObserver; this queue only syncs hearts.
+        if (event.like == null) return
         val song = event.song
         val metadata = SongItem(song.id, song.name.take(1024), song.artist.take(1024), song.album.take(1024),
             song.albumId, song.durationMs, null, channelId = song.channelId, audioId = song.audioId,
@@ -114,44 +116,21 @@ class NeteaseFeedbackRepository(
     }
 
     private suspend fun process(event: Event) {
+        // Discard play events persisted by older versions as well.
+        if (event.like == null) return
         if (event.account.isBlank() || event.account != accountKey() || !client.hasLogin()) return
-        val setting = if (event.like != null) AutoSettingsSchema.playback.neteaseAutoSyncLikeEnabled
-            else AutoSettingsSchema.playback.neteaseScrobbleEnabled
-        if (!settings.settingFlow(setting).first()) return
-        if (event.like != null) {
-            // A rapid toggle may supersede an earlier queued mutation.
-            if (isFavorite(event.song) != event.like) return
-            val id = identities.resolve(event.song) ?: return
-            if (event.account != accountKey() || isFavorite(event.song) != event.like) return
-            if (!retry(event) { client.likeSongForAccount(id, event.like, event.account) }) return
-            return
-        }
-        if (event.seconds == null) {
-            if (started.containsKey(event.sessionId)) return
-            val id = identities.resolve(event.song) ?: return
-            if (event.account != accountKey()) return
-            if (!retry(event) { client.notifyPlayStart(id, expectedAccountKey = event.account) }) return
-            if (started.size >= 128) started.remove(started.keys.first())
-            started[event.sessionId] = Started(event.account, id)
-            return
-        }
-        val receipt = "${event.account}:${event.sessionId}"
-        if (receipt in delivered) return
-        val start = started[event.sessionId]?.takeIf { it.account == event.account } ?: return
-        if (!retry(event) { client.scrobble(start.songId, event.seconds, expectedAccountKey = event.account) }) return
-        delivered.add(receipt)
-        while (delivered.size > 512) delivered.remove(delivered.first())
-        if (!receipts.edit().putStringSet("events", delivered.toSet()).commit()) {
-            throw IOException("听歌上报回执保存失败")
-        }
+        if (!settings.settingFlow(AutoSettingsSchema.playback.neteaseAutoSyncLikeEnabled).first()) return
+        // A rapid toggle may supersede an earlier queued mutation.
+        if (isFavorite(event.song) != event.like) return
+        val id = identities.resolve(event.song) ?: return
+        if (event.account != accountKey() || isFavorite(event.song) != event.like) return
+        retry(event) { client.likeSongForAccount(id, event.like, event.account) }
     }
 
     private suspend fun retry(event: Event, request: () -> String): Boolean {
         for (attempt in 0..2) {
             if (event.account != accountKey() || !client.hasLogin()) return false
-            val setting = if (event.like == null) AutoSettingsSchema.playback.neteaseScrobbleEnabled
-                else AutoSettingsSchema.playback.neteaseAutoSyncLikeEnabled
-            if (!settings.settingFlow(setting).first()) return false
+            if (!settings.settingFlow(AutoSettingsSchema.playback.neteaseAutoSyncLikeEnabled).first()) return false
             if (event.like != null && isFavorite(event.song) != event.like) return false
             try {
                 val response = JSONObject(request())

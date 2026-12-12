@@ -336,6 +336,7 @@ private fun motionCardIndex(targetId: String): Int {
 // 开关渲染在账号页的平台卡片下，不在播放设置页
 private val PlayHistorySyncSettingKeys = setOf(
     "netease_play_history_sync_enabled",
+    "netease_auto_sync_like_enabled",
     "bili_play_history_sync_enabled"
 )
 

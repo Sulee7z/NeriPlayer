@@ -219,6 +219,14 @@ internal class NeteaseRequestSession(
         .followSslRedirects(false)
         .build()
 
+    internal val personalizedHttpClient: OkHttpClient
+        get() = okHttpClient.newBuilder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
     @VisibleForTesting
     internal fun setOkHttpClientForTest(client: OkHttpClient) {
         okHttpClient = client
@@ -426,6 +434,27 @@ class NeteaseClient internal constructor(
     }
 
     private val neteaseMainUrl = "https://$NETEASE_MAIN_HOST/".toHttpUrl()
+    private val personalizedReaderLock = Any()
+    private var personalizedReaderSession: NeteaseRequestSession? = null
+    private var personalizedReader: NeteasePersonalizedRequests? = null
+
+    private fun personalizedRequest(path: String, params: Map<String, Any>): String {
+        val session = sessionStore.currentSession()
+        val reader = synchronized(personalizedReaderLock) {
+            if (personalizedReaderSession !== session) {
+                personalizedReaderSession = session
+                personalizedReader = NeteasePersonalizedRequests(
+                    cookies = { session.persistedCookiesSnapshot() },
+                    isCurrentSession = { sessionStore.currentSession() === session },
+                    execute = { request ->
+                        executeRequest(session.personalizedHttpClient, request)
+                    }
+                )
+            }
+            checkNotNull(personalizedReader)
+        }
+        return reader.request(path, params)
+    }
 
     @VisibleForTesting
     internal fun sessionStoreForTest(): NeteaseRequestSessionStore = sessionStore
@@ -614,10 +643,13 @@ class NeteaseClient internal constructor(
         userAgent: String = DEFAULT_USER_AGENT
     ): Request {
         val requestUrl = url.toHttpUrl()
+        val csrf = if (mode == CryptoMode.WEAPI && usePersistedCookies) {
+            session.requestCookiesForUrl(requestUrl)["__csrf"].orEmpty()
+        } else ""
 
         NPLogger.d("NERI-NeteaseClient", "call $url, $method, $mode")
         val bodyParams: Map<String, String> = when (mode) {
-            CryptoMode.WEAPI -> NeteaseCrypto.weApiEncrypt(params)
+            CryptoMode.WEAPI -> NeteaseCrypto.weApiEncrypt(params + ("csrf_token" to csrf))
             CryptoMode.EAPI  -> NeteaseCrypto.eApiEncrypt(requestUrl.encodedPath, params)
             CryptoMode.LINUX -> NeteaseCrypto.linuxApiEncrypt(params)
             CryptoMode.API   -> params.mapValues { it.value.toString() }
@@ -632,14 +664,8 @@ class NeteaseClient internal constructor(
             .header("Host", requestUrl.host)
             .header("User-Agent", userAgent)
 
-        // WEAPI 的 csrf_token 优先用持久化 Cookie, 再回退本地 CookieJar
+        // Keep the encrypted body and URL in the same session context.
         if (mode == CryptoMode.WEAPI) {
-            val csrf = if (usePersistedCookies) {
-                session
-                    .requestCookiesForUrl(requestUrl)["__csrf"].orEmpty()
-            } else {
-                ""
-            }
             reqUrl = requestUrl.newBuilder()
                 .setQueryParameter("csrf_token", csrf)
                 .build()
@@ -740,21 +766,26 @@ class NeteaseClient internal constructor(
 
     @Throws(IOException::class)
     fun getDailyRecommendedPlaylists(): String {
-        return callWeApi("/v1/discovery/recommend/resource", emptyMap(), usePersistedCookies = true)
+        return personalizedRequest("/api/v1/discovery/recommend/resource", emptyMap())
     }
 
     @Throws(IOException::class)
     fun getDailyRecommendedSongs(afresh: Boolean = false): String {
-        return callWeApi(
-            "/v3/discovery/recommend/songs",
-            mapOf("afresh" to afresh.toString()),
-            usePersistedCookies = true
+        return personalizedRequest(
+            "/api/v3/discovery/recommend/songs",
+            mapOf("afresh" to afresh)
         )
     }
 
     @Throws(IOException::class)
     fun getPersonalFmSongs(): String {
-        return callWeApi("/v1/radio/get", emptyMap(), usePersistedCookies = true)
+        return personalizedRequest("/api/v1/radio/get", emptyMap())
+    }
+
+    @Throws(IOException::class)
+    fun getPersonalRadarSongs(playlistId: Long, limit: Int = 100): String {
+        require(playlistId > 0L && limit > 0)
+        return personalizedRequest("/api/v6/playlist/detail", mapOf("id" to playlistId.toString(), "n" to limit, "s" to 0))
     }
 
     @Throws(IOException::class)

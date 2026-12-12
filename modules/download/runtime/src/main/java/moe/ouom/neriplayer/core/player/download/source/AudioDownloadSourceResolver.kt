@@ -70,8 +70,19 @@ internal object AudioDownloadSourceResolver {
         try { manager?.repository?.load() }
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: IOException) { NPLogger.w(TAG, "自定义音源索引不可用，继续官方解析", error) }
+        var triedCustom = false
         suspend fun custom(): ResolvedDownloadSource? {
-            val url = manager?.resolveNeteaseUrl(song, quality, forceRefresh = true) ?: return null
+            if (triedCustom || manager == null) return null
+            triedCustom = true
+            val url = try {
+                manager.resolveNeteaseUrl(song, quality, forceRefresh = true)
+                    ?: manager.resolveNeteaseViaOtherPlatforms(song, quality, forceRefresh = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                NPLogger.w(TAG, "自定义音源下载解析失败", error)
+                null
+            } ?: return null
             return ResolvedDownloadSource(url, guessMimeFromUrl(url), fileExtensionHint = extFromUrl(url),
                 durationMs = song.durationMs.takeIf { it > 0L })
         }
@@ -79,7 +90,7 @@ internal object AudioDownloadSourceResolver {
             .getOrDefault(false)
         if (priority) custom()?.let { return it }
         try { resolveNetease(song.id, quality)?.let { return it } }
-        catch (refused: DownloadSourceUnavailableException) { return custom() ?: throw refused }
+        catch (error: IOException) { return custom() ?: throw error }
         return custom()
     }
 

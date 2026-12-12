@@ -1776,7 +1776,7 @@ object AutoSettingsSchema {
         order = 110
     )
     object playback : PlaybackSettingsSection() {
-        @AutoSetting(order = 139)
+        // Legacy key only, excluded from generated settings and search after migration.
         val neteaseScrobbleEnabled = autoSwitchSetting(
             key = "netease_scrobble_enabled", defaultValue = false,
             titleRes = CoreCommonR.string.settings_netease_scrobble,
@@ -1784,7 +1784,7 @@ object AutoSettingsSchema {
             iconRes = CoreCommonR.drawable.ic_netease_cloud_music
         )
 
-        @AutoSetting(order = 141)
+        @AutoSetting(order = 141, ui = SettingUiType.Custom)
         val neteaseAutoSyncLikeEnabled = autoSwitchSetting(
             key = "netease_auto_sync_like_enabled", defaultValue = false,
             titleRes = CoreCommonR.string.settings_netease_auto_sync_like,

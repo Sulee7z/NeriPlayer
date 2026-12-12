@@ -8,6 +8,20 @@ import org.junit.Test
 
 class NeteaseHomeResponseShapeTest {
     @Test
+    fun `personal recommendations use only their own response field`() {
+        val raw = """{"code":200,"data":{"dailySongs":[$SONG]},"playlist":{"id":3136952023,"tracks":[{"id":8,"name":"radar"}]}}"""
+        assertEquals(listOf(7L), parseNeteaseHomeSongs(raw, source = NeteaseHomeSongSource.DAILY_RECOMMEND).map { it.id })
+        assertEquals(listOf(8L), parseNeteaseHomeSongs(raw, source = NeteaseHomeSongSource.PERSONAL_RADAR).map { it.id })
+        assertThrows(IllegalStateException::class.java) {
+            parseNeteaseHomeSongs(raw, source = NeteaseHomeSongSource.PRIVATE_FM)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            parseNeteaseHomeSongs("""{"code":200,"playlist":{"id":3778678,"tracks":[$SONG]}}""",
+                source = NeteaseHomeSongSource.PERSONAL_RADAR)
+        }
+    }
+
+    @Test
     fun `song lists are read from every supported response shape`() {
         val shapes = listOf(
             """{"code":200,"data":{"dailySongs":[$SONG]}}""",

@@ -75,7 +75,8 @@ internal fun SettingsAccountCardsContent(
     highlightPulse: Int = 0,
     onHighlightFinished: (() -> Unit)? = null,
     suppressInactiveNavigationSurface: Boolean = false,
-    fallbackColor: Color? = null
+    fallbackColor: Color? = null,
+    accountSettings: @Composable (SettingsAccountPlatform) -> Unit = {}
 ) {
     Column(
         modifier = modifier.fillMaxWidth().testTag("settingsAccountCards"),
@@ -100,7 +101,8 @@ internal fun SettingsAccountCardsContent(
                 highlightPulse = highlightPulse,
                 onHighlightFinished = onHighlightFinished,
                 suppressInactiveNavigationSurface = suppressInactiveNavigationSurface,
-                fallbackColor = fallbackColor
+                fallbackColor = fallbackColor,
+                accountSettings = { accountSettings(account.platform) }
             )
         }
     }
@@ -116,7 +118,8 @@ private fun SettingsAccountCard(
     highlightPulse: Int,
     onHighlightFinished: (() -> Unit)?,
     suppressInactiveNavigationSurface: Boolean,
-    fallbackColor: Color?
+    fallbackColor: Color?,
+    accountSettings: @Composable () -> Unit
 ) {
     val supported = true
     val key = account.platform.key
@@ -132,31 +135,34 @@ private fun SettingsAccountCard(
         suppressInactiveNavigationSurface = suppressInactiveNavigationSurface,
         fallbackColor = fallbackColor
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val inlineActions = maxWidth >= (560f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
-            if (inlineActions && supported) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().testTag("settingsAccountInline:$key"),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SettingsAccountIdentity(
-                        account = account,
-                        modifier = Modifier.weight(1f)
-                    )
-                    SettingsAccountActions(account, onLogin, onManageSaved)
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth().testTag("settingsAccountStacked:$key"),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SettingsAccountIdentity(account = account)
-                    if (supported) {
-                        SettingsAccountActions(account, onLogin, onManageSaved, Modifier.fillMaxWidth())
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val inlineActions = maxWidth >= (560f * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+                if (inlineActions && supported) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().testTag("settingsAccountInline:$key"),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SettingsAccountIdentity(
+                            account = account,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SettingsAccountActions(account, onLogin, onManageSaved)
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().testTag("settingsAccountStacked:$key"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsAccountIdentity(account = account)
+                        if (supported) {
+                            SettingsAccountActions(account, onLogin, onManageSaved, Modifier.fillMaxWidth())
+                        }
                     }
                 }
             }
+            accountSettings()
         }
     }
 }

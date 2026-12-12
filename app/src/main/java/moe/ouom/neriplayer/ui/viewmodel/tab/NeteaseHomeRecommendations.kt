@@ -34,7 +34,7 @@ enum class NeteaseHomeSongSource(
     val requiresLogin: Boolean
 ) {
     TOP_SOARING(CoreCommonR.string.recommend_trending, requiresLogin = false),
-    PERSONAL_RADAR(CoreCommonR.string.recommend_radar, requiresLogin = false),
+    PERSONAL_RADAR(CoreCommonR.string.recommend_radar, requiresLogin = true),
     DAILY_RECOMMEND(CoreCommonR.string.home_netease_daily_songs, requiresLogin = true),
     PRIVATE_FM(CoreCommonR.string.home_netease_private_fm, requiresLogin = true),
     PERSONALIZED_NEW_SONGS(CoreCommonR.string.home_netease_new_songs, requiresLogin = false),
@@ -121,13 +121,28 @@ internal fun appendUniqueNeteaseHomeSongs(
     return current.mergeDistinctBy(next, limit = limit, keySelector = ::keyOf)
 }
 
-internal fun parseNeteaseHomeSongs(raw: String, limit: Int = Int.MAX_VALUE): List<SongItem> {
+internal fun parseNeteaseHomeSongs(
+    raw: String,
+    limit: Int = Int.MAX_VALUE,
+    source: NeteaseHomeSongSource? = null
+): List<SongItem> {
     val root = JSONObject(raw)
     val code = root.optInt("code", -1)
     if (code != 200) {
         throw ApiCodeException(code)
     }
-    val songs = firstSongArray(root) ?: return emptyList()
+    if (limit <= 0) return emptyList()
+    val songs = when (source) {
+        NeteaseHomeSongSource.DAILY_RECOMMEND -> root.optJSONObject("data")?.optJSONArray("dailySongs")
+        NeteaseHomeSongSource.PRIVATE_FM -> root.optJSONArray("data")
+        NeteaseHomeSongSource.PERSONAL_RADAR -> {
+            val playlist = root.optJSONObject("playlist")
+            val id = playlist?.optLong("id", NETEASE_PRIVATE_RADAR_PLAYLIST_ID)
+            check(id == NETEASE_PRIVATE_RADAR_PLAYLIST_ID) { "网易云私人雷达返回了其它歌单" }
+            playlist?.optJSONArray("tracks")
+        }
+        else -> firstSongArray(root)
+    } ?: if (source?.requiresLogin == true) error("网易云推荐响应缺少歌曲列表: $source") else return emptyList()
     return buildList(songs.length()) {
         for (index in 0 until songs.length()) {
             val container = songs.optJSONObject(index) ?: continue

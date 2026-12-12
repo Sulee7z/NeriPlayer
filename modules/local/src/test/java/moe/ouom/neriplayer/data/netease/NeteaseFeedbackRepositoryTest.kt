@@ -44,16 +44,14 @@ class NeteaseFeedbackRepositoryTest {
         `when`(client.likeSongForAccount(42L, false, "account-A")).thenReturn("{\"code\":200}")
     }
 
-    @Test fun `start precedes play and repeated durable statistics events do not upload twice`() = runTest {
+    @Test fun `legacy playback events cannot duplicate account page history reporting`() = runTest {
         val feedback = NeteaseFeedbackRepository(context, backgroundScope, settings, client, { "account-A" }, { false })
         feedback.notifyStart(song(), "session")
         feedback.notifyCounted(song(), "session", 30_000, "event")
         feedback.notifyCounted(song(), "session", 30_000, "event")
         runCurrent()
-        val order = inOrder(client)
-        order.verify(client).notifyPlayStart(42L, null, "account-A")
-        order.verify(client).scrobble(42L, 30, null, "playend", "account-A")
-        verify(client, times(1)).scrobble(42L, 30, null, "playend", "account-A")
+        verify(client, never()).notifyPlayStart(42L, null, "account-A")
+        verify(client, never()).scrobble(42L, 30, null, "playend", "account-A")
     }
 
     @Test fun `switching accounts discards an old accounts queued events`() = runTest {
