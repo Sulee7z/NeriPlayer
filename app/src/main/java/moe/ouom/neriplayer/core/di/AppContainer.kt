@@ -302,7 +302,12 @@ object AppContainer {
     val kuwoCookieRepo by lazy { moe.ouom.neriplayer.platform.kuwo.auth.KuwoCookieRepository(application) }
     val ftpStorage by lazy { moe.ouom.neriplayer.platform.ftp.storage.FtpStorage(application) }
     val customSourceRepo by lazy { moe.ouom.neriplayer.platform.customsource.CustomSourceRepository(application) }
-    val customSourceManager by lazy { moe.ouom.neriplayer.platform.customsource.CustomSourceManager(application, customSourceRepo) }
+    val customSourceManager by lazy {
+        val matcher by lazy { moe.ouom.neriplayer.platform.netease.identity.NeteaseSongIdentityResolver(neteaseClient) }
+        moe.ouom.neriplayer.platform.customsource.CustomSourceManager(application, customSourceRepo) { song ->
+            matcher.resolve(song)
+        }
+    }
     val neteaseFeedback by lazy {
         moe.ouom.neriplayer.data.netease.NeteaseFeedbackRepository(
             application, scope, settingsRepo, neteaseClient,

@@ -1,5 +1,7 @@
 package moe.ouom.neriplayer.data.sync.identity
 
+import moe.ouom.neriplayer.data.model.music.PartnerMusicPlatform
+
 import moe.ouom.neriplayer.data.model.server.ServerSongRef
 
 import moe.ouom.neriplayer.data.model.SongIdentity
@@ -73,7 +75,7 @@ fun normalizedChannelId(
 }
 
 fun normalizeChannelAlias(channel: String): String {
-    return youtubeChannelAliases[channel] ?: channel
+    return youtubeChannelAliases[channel] ?: PartnerMusicPlatform.channel(channel)?.channel ?: channel
 }
 
 fun normalizedSubAudioId(

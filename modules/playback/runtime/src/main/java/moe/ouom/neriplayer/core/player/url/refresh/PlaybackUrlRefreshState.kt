@@ -36,6 +36,14 @@ internal class PlaybackUrlRefreshState(
         private set
     var biliHttpErrorRefreshRequestToken: Long? = null
         private set
+    private var musicErrorRequestToken: Long? = null
+
+    /** Candidate changes and re-preparing the same item do not start a new playback request. */
+    fun tryClaimMusicErrorRefresh(requestToken: Long): Boolean {
+        if (musicErrorRequestToken == requestToken) return false
+        musicErrorRequestToken = requestToken
+        return true
+    }
 
     // 服务端曲目的一次性重试位置，与续播偏好无关
     var serverRecoveryPosition: Pair<String, Long>? = null

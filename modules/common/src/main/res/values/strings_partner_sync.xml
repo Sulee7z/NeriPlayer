@@ -1,0 +1,34 @@
+<resources>
+    <string name="partner_sync_title">同步歌单</string>
+    <string name="partner_sync_choose_platform">选择同步平台</string>
+    <string name="partner_sync_choose_remote">选择自建歌单。首次同步合并两边的歌曲。预览时会用歌名和歌手在该平台搜索其他来源的歌曲。</string>
+    <string name="partner_sync_choose_local">选择本地歌单进行双向同步，或新建本地副本。首次同步不会移除歌曲。预览时会用歌名和歌手在该平台搜索其他来源的歌曲。</string>
+    <string name="partner_sync_new_local">新建本地副本</string>
+    <string name="partner_sync_linked">已关联：%1$s</string>
+    <string name="partner_sync_unlink">解除关联</string>
+    <string name="partner_sync_unlink_confirm">解除与“%1$s”的关联？两边的歌单和歌曲都会保留。再次关联时将重新合并。</string>
+    <string name="partner_sync_unlinked">已解除关联，两边的歌单均未改动。</string>
+    <string name="partner_sync_option">%1$s · %2$d 首</string>
+    <string name="partner_sync_pair">平台：%1$s\n本地：%2$s</string>
+    <string name="partner_sync_loading">正在核对歌单和匹配歌曲…</string>
+    <string name="partner_sync_saving">正在提交并核对结果…</string>
+    <string name="partner_sync_apply">确认同步</string>
+    <string name="partner_sync_removals">同时从本地歌单移除 %1$d 首、从平台歌单移除 %2$d 首。保留音频文件。</string>
+    <string name="partner_sync_to_local">添加到本地：%1$d 首</string>
+    <string name="partner_sync_to_remote">添加到平台：%1$d 首</string>
+    <string name="partner_sync_local_remove">可从本地歌单移除：%1$d 首</string>
+    <string name="partner_sync_remote_remove">可从平台歌单移除：%1$d 首</string>
+    <string name="partner_sync_skipped">未匹配，跳过：%1$d 首</string>
+    <string name="partner_sync_conflicts">有冲突，保留原状：%1$d 首</string>
+    <string name="partner_sync_no_changes">两边没有需要同步的变更。</string>
+    <string name="partner_sync_success">同步完成：%1$s</string>
+    <string name="partner_sync_login">请先在第三方登录页登录该平台。</string>
+    <string name="partner_sync_read_only">此歌单仅支持同步到本地。请选择本地歌单。</string>
+    <string name="partner_sync_no_writable">没有可关联的自建歌单。请确认歌单权限，或从平台歌单详情解除已有的关联。</string>
+    <string name="partner_sync_empty_account">账号下未找到歌单。</string>
+    <string name="partner_sync_read_error">无法读取平台歌单，请检查网络或重新登录。</string>
+    <string name="partner_sync_incomplete">平台返回的曲目不完整或重复，已停止同步。</string>
+    <string name="partner_sync_changed">账号、歌单内容或绑定关系已变化，请重新选择并预览。</string>
+    <string name="partner_sync_busy">另一个歌单正在同步，请稍后重试。</string>
+    <string name="partner_sync_unverified">同步未完成。部分变更可能已保存，请核对两边的歌单后重新预览。</string>
+</resources>

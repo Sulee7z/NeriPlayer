@@ -51,7 +51,8 @@ private const val URL_CACHE_TTL_MS = 15 * 60 * 1000L
 
 class CustomSourceManager(
     private val appContext: Context,
-    val repository: CustomSourceRepository
+    val repository: CustomSourceRepository,
+    private val matchNetease: (suspend (SongItem) -> Long?)? = null
 ) {
     private val engineMutex = Mutex()
     // 多源共存:每个启用音源各持有一个引擎,按 id 缓存
@@ -92,10 +93,13 @@ class CustomSourceManager(
      * @param neteaseQualityKey NeriPlayer 的网易云音质 key
      * @return 可播放 URL,失败或无可用音源返回 null
      */
-    suspend fun resolveNeteaseUrl(song: SongItem, neteaseQualityKey: String, forceRefresh: Boolean = false): String? {
+    suspend fun resolveNeteaseUrl(
+        song: SongItem, neteaseQualityKey: String, forceRefresh: Boolean = false,
+        rejectedUrls: Set<String> = emptySet()
+    ): String? {
         repository.load()
-        if (forceRefresh) {
-            return resolveNeteaseUrlInternal(song, neteaseQualityKey, forceRefresh = true)
+        if (forceRefresh || rejectedUrls.isNotEmpty()) {
+            return resolveNeteaseUrlInternal(song, neteaseQualityKey, forceRefresh = true, rejectedUrls = rejectedUrls)
         }
         val requestKey = "${repository.activeSources.map { it.id }}:${song.channelId}:${song.audioId}:${song.id}:$neteaseQualityKey"
         return inFlightNetease.resolve(requestKey) {
@@ -106,7 +110,8 @@ class CustomSourceManager(
     private suspend fun resolveNeteaseUrlInternal(
         song: SongItem,
         neteaseQualityKey: String,
-        forceRefresh: Boolean
+        forceRefresh: Boolean,
+        rejectedUrls: Set<String> = emptySet()
     ): String? {
         repository.load()
         val actives = repository.activeSources
@@ -117,7 +122,7 @@ class CustomSourceManager(
         // 同一首歌短时间内重播/seek 刷新时, 直接复用上次解析结果, 不再跑脚本
         val songIdKey = "${actives.map { it.id }}:${song.channelId}:${song.audioId}:${song.id}:$neteaseQualityKey"
         if (forceRefresh) urlCache.remove(songIdKey)
-        val cached = readUrlCache(songIdKey)
+        val cached = if (forceRefresh) null else readUrlCache(songIdKey)
         if (cached != null) {
             NPLogger.d(TAG, "自定义音源命中缓存: id=${song.id} quality=$neteaseQualityKey")
             return cached
@@ -137,6 +142,7 @@ class CustomSourceManager(
                 timeoutMs = CUSTOM_SOURCE_TIMEOUT_MS,
                 maxRetries = MAX_RESOLVE_RETRIES
             ) ?: continue
+            if (url in rejectedUrls) continue
             writeUrlCache(songIdKey, url)
             NPLogger.i(TAG, "自定义音源命中: ${active.name}/wy quality=$lxQuality id=${song.id}")
             return url
@@ -183,17 +189,18 @@ class CustomSourceManager(
         qualityKey: String,
         cachePrefix: String = "platform",
         forceRefresh: Boolean = false,
-        platformMatch: PlatformMatch? = null
+        platformMatch: PlatformMatch? = null,
+        rejectedUrls: Set<String> = emptySet()
     ): String? {
         if (nativeId.isBlank()) return null
         repository.load()
         val actives = repository.activeSources
-        if (actives.isEmpty()) return null
+        if (actives.none { supportsPlatform(it, platformKey) }) return null
 
         val lxQuality = mapNeteaseQualityToLx(qualityKey)
         val cacheKey = "$cachePrefix:${actives.map { it.id }}:$nativeId:$platformKey:$qualityKey"
-        if (forceRefresh) urlCache.remove(cacheKey)
-        readUrlCache(cacheKey)?.let { return it }
+        if (forceRefresh || rejectedUrls.isNotEmpty()) urlCache.remove(cacheKey)
+        else readUrlCache(cacheKey)?.let { return it }
 
         // Older saved platform songs contain only the native ID. Enrich only an exact ID match.
         val match = platformMatch ?: if (platformKey == "tx" || platformKey == "kg") {
@@ -217,6 +224,7 @@ class CustomSourceManager(
                 timeoutMs = CUSTOM_SOURCE_TIMEOUT_MS,
                 maxRetries = MAX_RESOLVE_RETRIES
             ) ?: continue
+            if (url in rejectedUrls) continue
             writeUrlCache(cacheKey, url)
             NPLogger.i(TAG, "自定义音源命中($platformKey): ${active.name} id=${song.id}")
             return url
@@ -236,7 +244,16 @@ class CustomSourceManager(
     suspend fun resolveNeteaseViaOtherPlatforms(
         song: SongItem,
         qualityKey: String,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        rejectedUrls: Set<String> = emptySet()
+    ): String? = resolveOtherPlatforms(song, "wy", qualityKey, forceRefresh, rejectedUrls)
+
+    suspend fun resolveOtherPlatforms(
+        song: SongItem,
+        originalPlatform: String,
+        qualityKey: String,
+        forceRefresh: Boolean,
+        rejectedUrls: Set<String> = emptySet()
     ): String? {
         if (song.name.isBlank()) return null
         repository.load()
@@ -245,14 +262,14 @@ class CustomSourceManager(
 
         // LX Mobile 并发搜索其它平台，再按候选顺序逐个请求 musicUrl。
         // 搜索阶段只做一次，结果由 PlatformSongMatcher 自己缓存。
-        val platformOrder = listOf(
-            CustomAudioSource.LX_SOURCE_KUWO,
-            CustomAudioSource.LX_SOURCE_KUGOU,
-            CustomAudioSource.LX_SOURCE_TENCENT,
-            CustomAudioSource.LX_SOURCE_MIGU
-        ).filter { platform -> activeSources.any { supportsPlatform(it, platform) } }
+        val platformOrder = alternateLxPlatforms(originalPlatform, activeSources, matchNetease != null)
         val matches = searchCustomSourcePlatforms(platformOrder, OTHER_SOURCE_SEARCH_TIMEOUT_MS) { platform ->
-            PlatformSongMatcher.findNativeId(platform, song.name, song.artist, song.durationMs)
+            if (platform == CustomAudioSource.LX_SOURCE_NETEASE) {
+                matchNetease?.invoke(song)?.takeIf { it > 0 }?.let { PlatformMatch(it.toString()) }
+            } else {
+                PlatformSongMatcher.findNativeId(platform, song.originalName?.takeIf(String::isNotBlank) ?: song.name,
+                    song.originalArtist?.takeIf(String::isNotBlank) ?: song.artist, song.durationMs)
+            }
         }
 
         for ((platform, match) in matches) {
@@ -265,17 +282,18 @@ class CustomSourceManager(
                 qualityKey = qualityKey,
                 cachePrefix = "auto",
                 forceRefresh = forceRefresh,
-                platformMatch = match
+                platformMatch = match,
+                rejectedUrls = rejectedUrls
             )
             if (!url.isNullOrBlank()) {
                 NPLogger.i(
                     TAG,
-                    "网易云自动切换平台成功: id=${song.id} name=${song.name} -> $platform"
+                    "自动切换平台成功: id=${song.id} $originalPlatform -> $platform"
                 )
                 return url
             }
         }
-        NPLogger.w(TAG, "网易云自动切换平台全部失败: id=${song.id} name=${song.name}")
+        NPLogger.w(TAG, "自动切换平台未命中: id=${song.id} source=$originalPlatform")
         return null
     }
 

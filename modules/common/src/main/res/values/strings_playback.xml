@@ -109,6 +109,7 @@
 
     <!-- Playback Effects -->
     <string name="player_playback_invalid_url">播放地址无效，请重新登录或切换音质后重试</string>
+    <string name="player_invalid_music_response">无法读取音频，请尝试切换音源或音质。</string>
     <string name="player_playback_network_error">网络连接失败，请检查网络后重试</string>
     <string name="player_playback_waiting_for_network">网络已断开，已停在当前位置，恢复后会自动继续播放</string>
     <string name="player_playback_failed_with_code">播放失败：%1$s</string>

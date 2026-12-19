@@ -81,6 +81,8 @@ class PlaylistSaversTest {
 
         val playlist = PlaylistSummary(id = 9L, name = "Mix", picUrl = "pic", playCount = 1234L, trackCount = 30)
         assertEquals(playlist, restorePlaylistSummary(playlist.toSaveMap()))
+        val cloud = playlist.copy(source = "kugou", partnerAccount = "account-hash")
+        assertEquals(cloud, restorePlaylistSummary(cloud.toSaveMap()))
         assertEquals(
             PlaylistSummary(id = 9L, name = "Mix", picUrl = "", playCount = 0L, trackCount = 0),
             restorePlaylistSummary(mapOf("id" to 9.0, "name" to "Mix"))

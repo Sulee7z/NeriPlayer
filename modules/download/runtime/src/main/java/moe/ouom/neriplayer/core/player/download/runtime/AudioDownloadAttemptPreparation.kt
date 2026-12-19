@@ -48,8 +48,8 @@ internal class AudioDownloadAttemptPreparation(
         return sourceResolveSemaphore.withPermit {
             when {
                 AudioDownloadSourceResolver.customPlatform(song) != null -> AudioDownloadSourceResolver.resolveCustom(
-                    song, downloadAudioQuality.neteaseQuality
-                )
+                    song, downloadAudioQuality.neteaseQuality, state.rejectedPartnerUrls.toSet()
+                ).also { state.activePartnerUrl = it?.url }
                 song.isServerSong() -> AudioDownloadSourceResolver.resolveServer(song)
                 isYouTubeMusic -> AudioDownloadSourceResolver.resolveYouTubeMusic(
                     song = song,

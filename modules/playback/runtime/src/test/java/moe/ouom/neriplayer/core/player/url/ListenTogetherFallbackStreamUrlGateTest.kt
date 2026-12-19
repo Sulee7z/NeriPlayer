@@ -61,6 +61,20 @@ class ListenTogetherFallbackStreamUrlGateTest {
     }
 
     @Test
+    fun `Kugou room fallback retains both media hosts and does not claim NetEase quality`() {
+        val urls = listOf("https://sharefs.kugou.com/song.mp3", "https://sharefs.tx.kugou.com/song.mp3")
+        val track = neteaseTrack(42, urls).copy(channelId = "kugou", stableKey = "kugou:42")
+        joinAs(LISTENER_UUID, "listener", room(track))
+        val song = neteaseSong(42).copy(channelId = "kg")
+        val result = requireNotNull(PlayerManager.listenTogetherStreams.listenTogetherFallbackResult(song))
+        assertEquals(urls, result.playbackCandidates().map { it.url })
+        assertEquals(null, result.audioInfo)
+        assertEquals(2, result.playbackCandidates().map { it.cacheKeyOverride }.distinct().size)
+        joinAs(LISTENER_UUID, "listener", room(track, shareAudioLinks = false))
+        assertEquals(null, PlayerManager.listenTogetherStreams.listenTogetherFallbackResult(song))
+    }
+
+    @Test
     fun `fallback links belong to the room track and keep only trusted hosts`() {
         val track = neteaseTrack(
             42,

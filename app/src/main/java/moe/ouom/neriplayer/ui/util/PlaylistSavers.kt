@@ -97,7 +97,8 @@ fun restorePlaylistSummary(map: Map<*, *>?): PlaylistSummary? {
         picUrl = map.text(KEY_PIC_URL),
         playCount = map.long(KEY_PLAY_COUNT),
         trackCount = map.int(KEY_TRACK_COUNT),
-        source = map.savedString("source")?.takeIf { it in setOf("netease", "qq", "kugou", "kuwo") } ?: "netease"
+        source = map.savedString("source")?.takeIf { it in setOf("netease", "qq", "kugou", "kuwo") } ?: "netease",
+        partnerAccount = map.savedNonBlankString("partnerAccount")
     )
 }
 
@@ -170,7 +171,8 @@ fun PlaylistSummary.toSaveMap(): HashMap<String, Any?> = hashMapOf(
     KEY_PIC_URL to picUrl,
     KEY_PLAY_COUNT to playCount,
     KEY_TRACK_COUNT to trackCount,
-    "source" to source
+    "source" to source,
+    "partnerAccount" to partnerAccount
 )
 
 fun BiliPlaylist.toSaveMap(): HashMap<String, Any?> = hashMapOf(

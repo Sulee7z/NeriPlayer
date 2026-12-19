@@ -31,7 +31,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
+import moe.ouom.neriplayer.platform.stream.PlatformMediaCache
+import moe.ouom.neriplayer.platform.stream.mediaUrl
+import moe.ouom.neriplayer.platform.stream.mediaUrls
+import moe.ouom.neriplayer.platform.auth.PlatformLoginCookies
 
 private const val TAG = "KuwoApi"
 
@@ -54,7 +57,8 @@ data class KuwoSong(
     val artist: String,
     val albumName: String? = null,
     val albumId: Long = 0L,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val coverUrl: String? = null
 )
 
 data class KuwoPlaylistDetail(
@@ -63,7 +67,8 @@ data class KuwoPlaylistDetail(
     val coverUrl: String?,
     val listenCount: Long,
     val totalSongCount: Int,
-    val songs: List<KuwoSong>
+    val songs: List<KuwoSong>,
+    val complete: Boolean = true
 )
 
 /**
@@ -77,15 +82,15 @@ class KuwoApi(
     private val client: OkHttpClient,
     private val cookieProvider: () -> Map<String, String> = { emptyMap() }
 ) {
-    private val playUrlCache = ConcurrentHashMap<String, String>()
+    private val playUrlCache = PlatformMediaCache()
 
-    fun hasLogin(): Boolean = cookieProvider().isNotEmpty()
+    fun hasLogin(): Boolean = PlatformLoginCookies.hasKuwo(cookieProvider())
 
     /** 热门歌单 */
     suspend fun getHotPlaylists(page: Int = 1, count: Int = 30): List<KuwoPlaylistSummary> {
         return withContext(Dispatchers.IO) {
             try {
-                val url = "http://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList"
+                val url = "https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList"
                     .toHttpUrl()
                     .newBuilder()
                     .addQueryParameter("loginUid", "0")
@@ -177,13 +182,13 @@ class KuwoApi(
     suspend fun getPlaylistDetail(playlistId: Long): KuwoPlaylistDetail {
         require(playlistId > 0L) { "invalid playlist id" }
         return withContext(Dispatchers.IO) {
-            val url = "http://nplserver.kuwo.cn/pl.svc"
+            val url = "https://nplserver.kuwo.cn/pl.svc"
                 .toHttpUrl()
                 .newBuilder()
                 .addQueryParameter("op", "getlistinfo")
                 .addQueryParameter("pid", playlistId.toString())
                 .addQueryParameter("pn", "0")
-                .addQueryParameter("rn", "1000")
+                .addQueryParameter("rn", "500")
                 .addQueryParameter("encode", "utf8")
                 .addQueryParameter("keyset", "pl2012")
                 .addQueryParameter("identity", "kuwo")
@@ -196,20 +201,35 @@ class KuwoApi(
             if (root.optString("result") != "ok") {
                 throw IOException("酷我歌单不存在: $playlistId")
             }
-            val musicList = root.optJSONArray("musiclist")
+            val musicList = root.optJSONArray("musiclist") ?: throw IOException("酷我歌单缺少歌曲列表")
+            val total = root.optInt("total", -1)
+            val firstPageSize = musicList.length()
+            if (total > firstPageSize && firstPageSize > 0) {
+                val seen = hashSetOf(musicList.optJSONObject(0)?.kuwoTrackId())
+                for (page in 1..minOf(199, (total - 1) / firstPageSize)) {
+                    val next = JSONObject(execute(url.newBuilder().setQueryParameter("pn", "$page").build().toString()))
+                    if (next.optString("result") != "ok" || next.optInt("total", -1) != total) break
+                    val rows = next.optJSONArray("musiclist") ?: break
+                    if (rows.length() == 0 || !seen.add(rows.optJSONObject(0)?.kuwoTrackId())) break
+                    for (i in 0 until rows.length()) musicList.put(rows.get(i))
+                    if (musicList.length() >= total) break
+                }
+            }
             val songs = ArrayList<KuwoSong>()
-            if (musicList != null) {
+            if (musicList.length() > 0) {
                 for (i in 0 until musicList.length()) {
                     val item = musicList.optJSONObject(i) ?: continue
-                    val mid = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val mid = item.kuwoTrackId() ?: continue
                     songs.add(
                         KuwoSong(
                             mid = mid,
                             name = item.optString("name"),
-                            artist = item.optString("artist"),
+                            artist = item.optString("artist").replace('&', '/'),
                             albumName = item.optString("album").takeIf { it.isNotBlank() },
                             albumId = item.optLong("albumid"),
-                            durationMs = item.optLong("duration") * 1000L
+                            durationMs = item.kuwoDurationMs(),
+                            coverUrl = (mediaUrl(item.opt("albumpic")) ?: mediaUrl(item.opt("pic")))
+                                ?.replace("/albumcover/120/", "/albumcover/500/")
                         )
                     )
                 }
@@ -219,8 +239,9 @@ class KuwoApi(
                 title = root.optString("title"),
                 coverUrl = root.optString("pic").takeIf { it.isNotBlank() },
                 listenCount = root.optLong("playnum"),
-                totalSongCount = root.optInt("total"),
-                songs = songs
+                totalSongCount = total.takeIf { it >= 0 } ?: songs.size,
+                songs = songs,
+                complete = total == songs.size && total == musicList.length()
             )
         }
     }
@@ -228,47 +249,54 @@ class KuwoApi(
     /**
      * 解析歌曲播放地址(mid)。antiserver 接口无需登录。
      */
-    suspend fun resolvePlayUrl(mid: String): String? {
-        if (mid.isBlank()) return null
-        playUrlCache[mid]?.let { return it }
-        val url = withContext(Dispatchers.IO) {
+    suspend fun resolvePlayUrl(mid: String, forceRefresh: Boolean = false): String? =
+        resolvePlayUrls(mid, forceRefresh).firstOrNull()
+
+    suspend fun resolvePlayUrls(mid: String, forceRefresh: Boolean = false): List<String> {
+        val rid = mid.trim().removePrefix("MUSIC_")
+        if (rid.isBlank()) return emptyList()
+        return playUrlCache.get(rid, forceRefresh, cookieProvider) { cookies ->
+            if (PlatformLoginCookies.hasKuwo(cookies)) {
+                val target = "https://www.kuwo.cn/api/v1/www/music/playUrl".toHttpUrl().newBuilder()
+                    .addQueryParameter("mid", rid).addQueryParameter("type", "music")
+                    .addQueryParameter("httpsStatus", "1").addQueryParameter("plat", "web_www").build()
+                try {
+                    val result = parseKuwoMediaUrls(execute(target.toString(), cookies))
+                    if (result.isNotEmpty()) return@get result
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    NPLogger.d(TAG, "酷我账号播放请求失败: ${error.javaClass.simpleName}")
+                }
+            }
             try {
-                val target = "http://antiserver.kuwo.cn/anti.s"
+                val target = "https://antiserver.kuwo.cn/anti.s"
                     .toHttpUrl()
                     .newBuilder()
                     .addQueryParameter("type", "convert_url")
-                    .addQueryParameter("rid", mid)
+                    .addQueryParameter("rid", rid)
                     .addQueryParameter("format", "mp3")
                     .addQueryParameter("response", "url")
                     .build()
-                val responseJson = execute(target.toString())
-                responseJson.trim().takeIf { it.startsWith("http") }
+                parseKuwoMediaUrls(execute(target.toString()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                NPLogger.d(TAG, "播放地址解析失败($mid): ${e.message}")
-                null
+                NPLogger.d(TAG, "酷我播放地址解析失败: ${e.javaClass.simpleName}")
+                emptyList()
             }
         }
-        if (url != null) {
-            playUrlCache[mid] = url
-        }
-        return url
-    }
-
-    private fun buildCookieHeader(): String {
-        val cookies = cookieProvider()
-        if (cookies.isEmpty()) return ""
-        return cookies.entries.joinToString("; ") { (key, value) -> "$key=$value" }
     }
 
     @Throws(IOException::class)
-    private suspend fun execute(url: String): String {
+    private suspend fun execute(url: String, cookies: Map<String, String> = cookieProvider()): String {
         val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", KUWO_PC_UA)
-        buildCookieHeader().takeIf { it.isNotBlank() }?.let { cookieHeader ->
-            requestBuilder.header("Cookie", cookieHeader)
+        if (url.startsWith("https://www.kuwo.cn/") || url.startsWith("https://nplserver.kuwo.cn/")) {
+            requestBuilder.header("Referer", "https://www.kuwo.cn/")
+            if (cookies.isNotEmpty()) requestBuilder.header("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+            cookies["kw_token"]?.takeIf(String::isNotBlank)?.let { requestBuilder.header("csrf", it) }
         }
         return client.newCall(requestBuilder.build()).awaitResponse { response ->
             if (!response.isSuccessful) {
@@ -277,4 +305,36 @@ class KuwoApi(
             response.body.readUtf8Bounded(4 * 1024 * 1024)
         }
     }
+}
+
+private fun JSONObject.kuwoTrackId(): String? = sequenceOf("id", "rid", "musicrid").mapNotNull { key ->
+    optString(key).trim().removePrefix("MUSIC_").toLongOrNull()?.takeIf { it > 0 }
+}.firstOrNull()?.toString()
+
+private fun JSONObject.kuwoDurationMs(): Long {
+    for (key in listOf("song_duration", "duration", "DURATION", "songTimeMinutes")) {
+        val parts = optString(key).trim().split(':')
+        if (parts.size !in 1..3) continue
+        val numbers = parts.mapNotNull(String::toDoubleOrNull)
+        if (numbers.size != parts.size || numbers.first() < 0 || numbers.drop(1).any { it < 0 || it >= 60 }) continue
+        val seconds = numbers.fold(0.0) { acc, unit -> acc * 60 + unit }
+        if (seconds > 0 && seconds <= 86_400) return (seconds * 1000).toLong()
+    }
+    return 0L
+}
+
+internal fun parseKuwoMediaUrls(raw: String): List<String> {
+    val text = raw.trim().removePrefix("\uFEFF").trim()
+    mediaUrl(text)?.let { return listOf(it).filterNot(::isKuwoNoticeAudio) }
+    if (!text.startsWith('{')) return emptyList()
+    val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
+    if (root.optInt("code", 200) !in listOf(0, 200) || root.optBoolean("success", true).not()) return emptyList()
+    return (root.optJSONObject("data") ?: root).mediaUrls("url", "playUrl", "backupUrl").filterNot(::isKuwoNoticeAudio)
+}
+
+// The legacy endpoint returns this identical short clip for unrelated long tracks.
+internal fun isKuwoNoticeAudio(url: String): Boolean {
+    val parsed = url.toHttpUrl()
+    return parsed.host == "kw-er.kuwo.cn" ||
+        (parsed.host.endsWith(".kuwo.cn") && parsed.pathSegments.lastOrNull() == "588957081.mp3")
 }

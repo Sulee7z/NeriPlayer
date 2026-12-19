@@ -39,6 +39,7 @@ import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.data.model.playback.PlayerEvent
 import moe.ouom.neriplayer.data.model.playback.SongUrlResult
 import moe.ouom.neriplayer.platform.netease.api.client.NeteaseClient
+import moe.ouom.neriplayer.platform.kugou.api.KugouApi
 import moe.ouom.neriplayer.platform.customsource.CustomSourceManager
 import moe.ouom.neriplayer.platform.customsource.CustomSourceRepository
 import moe.ouom.neriplayer.platform.netease.api.playback.parser.NeteasePlaybackResponseParser.FailureReason
@@ -145,6 +146,55 @@ class SongUrlResolverNeteaseRetryTest {
     }
 
     @Test
+    fun `failed NetEase URL is skipped at the next quality even if a stale direct link exists`() = runTest {
+        val bad = "https://official.example/song.mp3"
+        val good = "https://official.example/alternate.mp3"
+        respond = { quality -> if (quality == "exhigh") OFFICIAL else OFFICIAL.replace(bad, good) }
+        val result = resolver().resolveSongUrl(SONG.copy(streamUrl = bad), rejectedMusicUrls = setOf(bad))
+        assertEquals(good, (result as SongUrlResult.Success).url)
+        assertEquals(listOf("exhigh", "higher"), requestedLevels)
+    }
+
+    @Test
+    fun `Kugou returns backup candidates with separate cache keys and rejected URLs cannot return`() = runTest {
+        val first = "https://a.test/file"
+        val second = "https://b.test/file"
+        val refresh = mutableListOf<Boolean>()
+        val api = mock(KugouApi::class.java, Answer<Any?> { invocation ->
+            if (invocation.method.name == "resolvePlayUrls") {
+                assertEquals("hash", invocation.getArgument<String>(0))
+                refresh += invocation.getArgument<Boolean>(1)
+                listOf(first, second)
+            } else RETURNS_DEFAULTS.answer(invocation)
+        })
+        val repos = mock(PlayerRepositoryDependencies::class.java)
+        `when`(repos.kugouApi).thenReturn(api)
+        val player = resolver(customPlayback = CustomPlatformPlayback({ repos }, { "exhigh" }, events))
+        val song = SONG.copy(channelId = "kg", audioId = "hash")
+        val normal = player.resolveSongUrl(song) as SongUrlResult.Success
+        assertEquals(listOf(first, second), normal.playbackCandidates().map { it.url })
+        assertEquals(2, normal.playbackCandidates().map { it.cacheKeyOverride }.distinct().size)
+        val repaired = player.resolveSongUrl(song, rejectedMusicUrls = setOf(first)) as SongUrlResult.Success
+        assertEquals(listOf(second), repaired.playbackCandidates().map { it.url })
+        assertSame(SongUrlResult.Failure, player.resolveSongUrl(song, rejectedMusicUrls = setOf(first, second)))
+        assertEquals(listOf(false, true, true), refresh)
+        assertTrue(requestedLevels.isEmpty())
+    }
+
+    @Test
+    fun `QQ rejected script address switches to other platforms and does not use synthetic NetEase id`() = runTest {
+        val bad = "https://custom.example/invalid"
+        val calls = configureCustom(true, otherUrl = "https://kw.test/song", platformUrl = bad)
+        val repos = mock(PlayerRepositoryDependencies::class.java)
+        `when`(repos.customSourceManager).thenReturn(customManager)
+        val player = resolver(customPlayback = CustomPlatformPlayback({ repos }, { "exhigh" }, events))
+        val result = player.resolveSongUrl(SONG.copy(channelId = "tx", audioId = "qq-mid"), rejectedMusicUrls = setOf(bad))
+        assertEquals("https://kw.test/song", (result as SongUrlResult.Success).url)
+        assertEquals(listOf("tx", "other:tx"), calls)
+        assertTrue(requestedLevels.isEmpty())
+    }
+
+    @Test
     fun `priority also bypasses an old QQ direct link`() = runTest {
         val calls = configureCustom(priority = true, platformUrl = "https://custom.example/qq.mp3")
         val repositories = mock(PlayerRepositoryDependencies::class.java)
@@ -198,6 +248,10 @@ class SongUrlResolverNeteaseRetryTest {
             when (invocation.method.name) {
                 "getRepository" -> repository
                 "hasActiveNeteaseSource" -> true
+                "resolveOtherPlatforms" -> {
+                    calls += "other:${invocation.getArgument<String>(1)}"
+                    otherUrl
+                }
                 "resolveSongByPlatform" -> {
                     calls += invocation.getArgument<String>(1)
                     assertEquals("qq-mid", invocation.getArgument<String>(2))

@@ -52,6 +52,7 @@ class HostSelectedItemSaversTest {
             LibrarySelectedItem.ServerArtist("server-a", "artist / 中文", "Artist", null, 3, "last-song-cover"),
             LibrarySelectedItem.Hot(monthly = true),
             LibrarySelectedItem.Netease(playlist),
+            LibrarySelectedItem.CustomMusic(playlist.copy(source = "kugou", partnerAccount = "account-digest")),
             LibrarySelectedItem.NeteaseAlbum(album),
             LibrarySelectedItem.NeteaseCloud,
             LibrarySelectedItem.NeteaseArtist(artist),

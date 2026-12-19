@@ -375,6 +375,7 @@ internal fun LocalPlaylistDetailModernContent(
                 }
 
                 if (!isSystemPlaylist) {
+                    if (!offlineMode) PartnerSyncAction(localId = playlistId)
                     HapticIconButton(onClick = {
                         renameText =
                             playlistNameFieldValue(playlist.name, maxNameLength)

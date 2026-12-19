@@ -5,6 +5,7 @@ import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 import moe.ouom.neriplayer.data.model.ltw.track.ListenTogetherChannels
 import moe.ouom.neriplayer.data.model.music.MusicPlatform
+import moe.ouom.neriplayer.data.model.music.partnerPlatform
 import moe.ouom.neriplayer.data.sync.model.SyncCausalToken
 
 @Parcelize
@@ -67,6 +68,7 @@ data class SongItem(
      * 队列排除会互相串。
      */
     fun playbackSourceKey(): String {
+        partnerPlatform()?.let { return it.channel }
         when (channelId?.trim()) {
             ListenTogetherChannels.BILIBILI -> return "bili"
             ListenTogetherChannels.YOUTUBE_MUSIC -> return "youtube"

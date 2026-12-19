@@ -2,6 +2,7 @@ package moe.ouom.neriplayer.data.ltw.mapping
 
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.data.model.ltw.track.ListenTogetherChannels
+import moe.ouom.neriplayer.data.model.music.PartnerMusicPlatform
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -16,6 +17,13 @@ private val TRUSTED_STREAM_DOMAINS = mapOf(
     ListenTogetherChannels.YOUTUBE_MUSIC to listOf("googlevideo.com", "youtube.com", "youtube-nocookie.com")
 )
 
+// Only the media hosts, never a platform's web/API domain or arbitrary script origins.
+private val PARTNER_MEDIA_HOSTS = mapOf(
+    PartnerMusicPlatform.QQ to setOf("isure.stream.qqmusic.qq.com", "ws.stream.qqmusic.qq.com", "dl.stream.qqmusic.qq.com"),
+    PartnerMusicPlatform.KUGOU to setOf("sharefs.kugou.com", "sharefs.tx.kugou.com"),
+    PartnerMusicPlatform.KUWO to setOf("kw-bj.kuwo.cn")
+)
+
 fun trustedListenTogetherStreamUrl(
     channelId: String,
     streamUrl: String?
@@ -23,6 +31,12 @@ fun trustedListenTogetherStreamUrl(
     val candidate = streamUrl?.trim().orEmpty()
     val url = parsedStreamUrlOrNull(candidate) ?: return null
     val host = url.host.lowercase()
+    PartnerMusicPlatform.channel(channelId)?.let { platform ->
+        if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+        if (host !in PARTNER_MEDIA_HOSTS.getValue(platform) || url.encodedPath == "/") return null
+        if (url.queryParameterNames.any { it.lowercase() in setOf("cookie", "token", "access_token", "sid", "vkey", "authkey") }) return null
+        return candidate
+    }
     if (!isTrustedStreamHost(channelId, host)) {
         NPLogger.w(
             "NERI-ListenTogether",

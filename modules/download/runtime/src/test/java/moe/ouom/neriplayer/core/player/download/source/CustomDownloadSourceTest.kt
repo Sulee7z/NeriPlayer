@@ -39,6 +39,16 @@ class CustomDownloadSourceTest {
         val manager = mock(CustomSourceManager::class.java, Answer<Any?> { invocation ->
             when (invocation.method.name) {
                 "getRepository" -> repository
+                "resolveSongByPlatform" -> {
+                    calls += "${invocation.getArgument<String>(1)}:${invocation.getArgument<String>(2)}"
+                    assertEquals(true, invocation.getArgument<Boolean>(6))
+                    null
+                }
+                "resolveOtherPlatforms" -> {
+                    calls += "other:${invocation.getArgument<String>(1)}"
+                    assertEquals(true, invocation.getArgument<Boolean>(3))
+                    customUrl
+                }
                 "resolveNeteaseUrl" -> { calls += "wy"; assertEquals(true, invocation.getArgument<Boolean>(2)); null }
                 "resolveNeteaseViaOtherPlatforms" -> {
                     calls += "other"
@@ -64,9 +74,26 @@ class CustomDownloadSourceTest {
 
     @After fun restore() { DownloadHosts.replaceForTest(previousHosts) }
 
+    @Test fun `partner downloads use original native id then resolve other declared platforms`() = runTest {
+        for ((channel, platform) in listOf("qq" to "tx", "kg" to "kg", "kuwo" to "kw")) {
+            calls.clear()
+            val track = song.copy(channelId = channel, audioId = if (channel == "kuwo") "MUSIC_42" else "42")
+            assertEquals(customUrl, AudioDownloadSourceResolver.resolveCustom(track, "exhigh")?.url)
+            assertEquals(listOf("$platform:42", "other:$platform"), calls)
+        }
+    }
+
     @Test fun `download priority uses other script platforms before official`() = runTest {
         assertEquals(customUrl, AudioDownloadSourceResolver.resolveNeteaseWithCustom(song, "exhigh")?.url)
         assertEquals(listOf("wy", "other"), calls)
+    }
+
+    @Test fun `partner retry never selects a rejected media address`() = runTest {
+        val track = song.copy(channelId = "kw", audioId = "123")
+        val first = requireNotNull(AudioDownloadSourceResolver.resolveCustom(track, "standard"))
+        assertNull(AudioDownloadSourceResolver.resolveCustom(track, "standard", setOf(first.url)))
+        customUrl = "https://backup.example/123.mp3"
+        assertEquals(customUrl, AudioDownloadSourceResolver.resolveCustom(track, "standard", setOf(first.url))?.url)
     }
 
     @Test fun `download fallback preserves official success`() = runTest {

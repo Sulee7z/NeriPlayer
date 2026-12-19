@@ -54,7 +54,7 @@ class ResolvedLocalMediaSource private constructor(
             val anchor = preferredLocalMediaReference(song.localFilePath, song.mediaUri) ?: return null
             val file = referenceFile(context, anchor) ?: return null
             if (hasConflictingDeclaredFile(song, file)) return null
-            val path = runCatching { FolderArtworkLocator.storagePathOf(file.canonicalPath) }
+            val path = runCatching { storageDocumentPath(file) }
                 .getOrNull() ?: return null
             val reference = readableGrantedReference(context, song, path) ?: return null
             return ResolvedLocalMediaSource(reference, anchor, song)
@@ -124,13 +124,23 @@ class ResolvedLocalMediaSource private constructor(
             }
         }
 
+        // SAF document IDs always use '/' even when the host JVM canonicalizes /storage against a drive.
+        private fun storageDocumentPath(canonicalFile: File): StorageDocumentPath? {
+            val path = if (File.separatorChar == '/') canonicalFile.path else {
+                val root = File("/").absoluteFile
+                val relative = canonicalFile.relativeToOrNull(root) ?: return null
+                "/" + relative.invariantSeparatorsPath
+            }
+            return FolderArtworkLocator.storagePathOf(path)
+        }
+
         internal fun externalStorageFile(uri: Uri): File? {
             val documentId = DocumentsContract.getDocumentId(uri)
             val volume = documentId.substringBefore(':')
             val relative = documentId.substringAfter(':', "").takeIf(String::isNotBlank) ?: return null
             val root = externalStorageRoot(volume) ?: return null
             val file = File(root, relative).canonicalFile
-            val path = FolderArtworkLocator.storagePathOf(file.path) ?: return null
+            val path = storageDocumentPath(file) ?: return null
             return file.takeIf { path.volumeId.equals(volume, ignoreCase = true) && path.relativePath == relative }
         }
 

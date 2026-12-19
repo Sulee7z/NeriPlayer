@@ -6,63 +6,53 @@ import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.core.player.host.PlayerRepositoryDependencies
 import moe.ouom.neriplayer.core.player.runtime.refresh.RefreshResolverSideEffects
 import moe.ouom.neriplayer.platform.customsource.CustomSourceManager
+import moe.ouom.neriplayer.platform.customsource.resolvePartnerSongUrls
+import moe.ouom.neriplayer.data.model.music.partnerPlatform
 import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.data.model.playback.PlayerEvent
 import moe.ouom.neriplayer.data.model.playback.SongUrlResult
 
-internal fun customPlatformKey(song: SongItem): String? = when {
-    song.channelId == "qq" || song.album.startsWith("QQMusic") -> "tx"
-    song.channelId == "kugou" || song.album.startsWith("Kugou") -> "kg"
-    song.channelId == "kuwo" || song.album.startsWith("Kuwo") -> "kw"
-    else -> null
-}
+internal fun customPlatformKey(song: SongItem): String? = song.partnerPlatform()?.lxKey
 
 internal class CustomPlatformPlayback(
     private val repositories: () -> PlayerRepositoryDependencies,
     private val quality: () -> String,
     private val events: PlaybackUrlEventsPort
 ) {
-internal suspend fun resolveCustomPlatformAudio(
-    song: SongItem,
-    suppressError: Boolean,
-    sideEffects: RefreshResolverSideEffects,
-    forceRefresh: Boolean = false
-): SongUrlResult {
-    val platform = customPlatformKey(song) ?: return SongUrlResult.Failure
-    val repositories = repositories()
-    val id = song.audioId?.takeIf { it.isNotBlank() } ?: return SongUrlResult.Failure
-    try {
-        val custom = repositories.customSourceManager?.resolveSongByPlatform(
-            song, platform, id, qualityKey = quality(), forceRefresh = forceRefresh
+    internal suspend fun resolveCustomPlatformAudio(
+        song: SongItem,
+        suppressError: Boolean,
+        sideEffects: RefreshResolverSideEffects,
+        forceRefresh: Boolean = false,
+        rejectedUrls: Set<String> = emptySet()
+    ): SongUrlResult {
+        val sources = repositories()
+        val requestedQuality = quality()
+        val urls = resolvePartnerSongUrls(
+            song, requestedQuality, sources.customSourceManager, sources.qqMusicApi, sources.kugouApi,
+            sources.kuwoApi, forceRefresh, rejectedUrls
         )
-        val url = custom ?: when (platform) {
-            "tx" -> repositories.qqMusicApi?.resolveSongPlayUrl(id, forceRefresh)
-            "kg" -> repositories.kugouApi?.resolvePlayUrl(id)
-            "kw" -> repositories.kuwoApi?.resolvePlayUrl(id)
-            else -> null
+        if (urls.isNotEmpty()) {
+            val candidates = urls.map { customAudioResult(song, it, requestedQuality) }
+            return candidates.first().copy(fallbackCandidates = candidates.drop(1).map { it.playbackCandidates().first() })
         }
-        if (!url.isNullOrBlank()) return customAudioResult(song, url, quality())
-    } catch (error: CancellationException) {
-        throw error
-    } catch (error: Exception) {
-        NPLogger.w("NERI-PlayerManager", "自有平台音源解析失败: $platform", error)
+        if (!suppressError) sideEffects.emitError {
+            events.postPlayerEvent(PlayerEvent.ShowError(events.getLocalizedString(CoreCommonR.string.error_no_play_url)))
+        }
+        return SongUrlResult.Failure
     }
-    if (!suppressError) sideEffects.emitError {
-        events.postPlayerEvent(PlayerEvent.ShowError(events.getLocalizedString(CoreCommonR.string.error_no_play_url)))
-    }
-    return SongUrlResult.Failure
-}
 }
 
 internal suspend fun resolveNeteaseCustomAudio(
     song: SongItem,
     manager: CustomSourceManager?,
     quality: String,
-    forceRefresh: Boolean
+    forceRefresh: Boolean,
+    rejectedUrls: Set<String> = emptySet()
 ): SongUrlResult.Success? {
     manager ?: return null
     return try {
-        val url = manager.resolveNeteaseUrl(song, quality, forceRefresh)
+        val url = manager.resolveNeteaseUrl(song, quality, forceRefresh, rejectedUrls)?.takeUnless { it in rejectedUrls }
         url?.let { customAudioResult(song, it, quality) }
     } catch (error: CancellationException) {
         throw error
@@ -76,11 +66,12 @@ internal suspend fun resolveNeteaseOtherSourceAudio(
     song: SongItem,
     manager: CustomSourceManager?,
     quality: String,
-    forceRefresh: Boolean = false
+    forceRefresh: Boolean = false,
+    rejectedUrls: Set<String> = emptySet()
 ): SongUrlResult.Success? {
     manager ?: return null
     return try {
-        val url = manager.resolveNeteaseViaOtherPlatforms(song, quality, forceRefresh)
+        val url = manager.resolveNeteaseViaOtherPlatforms(song, quality, forceRefresh, rejectedUrls)?.takeUnless { it in rejectedUrls }
         url?.let { customAudioResult(song, it, quality) }
     } catch (error: CancellationException) {
         throw error

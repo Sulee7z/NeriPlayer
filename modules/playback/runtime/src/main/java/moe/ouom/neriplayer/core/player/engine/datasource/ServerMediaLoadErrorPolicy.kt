@@ -3,6 +3,7 @@
 package moe.ouom.neriplayer.core.player.engine.datasource
 
 import androidx.media3.common.C
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import moe.ouom.neriplayer.platform.subsonic.api.SubsonicException
@@ -10,6 +11,7 @@ import moe.ouom.neriplayer.platform.subsonic.api.SubsonicException
 /** Preserve the default policy for existing sources; never retry a known permanent server error. */
 internal class ServerMediaLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        if (loadErrorInfo.exception is HttpDataSource.InvalidContentTypeException) return C.TIME_UNSET
         val error = SubsonicException.find(loadErrorInfo.exception)
             ?: return super.getRetryDelayMsFor(loadErrorInfo)
         if (!error.retryable) return C.TIME_UNSET

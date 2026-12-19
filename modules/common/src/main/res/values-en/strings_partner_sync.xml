@@ -1,0 +1,34 @@
+<resources>
+    <string name="partner_sync_title">Sync playlist</string>
+    <string name="partner_sync_choose_platform">Choose a music service</string>
+    <string name="partner_sync_choose_remote">Choose a playlist you own. The first sync combines both lists. Preview searches this service by title and artist for tracks from other sources.</string>
+    <string name="partner_sync_choose_local">Choose a local playlist for two-way sync or create a copy. The first sync keeps all tracks. Preview searches this service by title and artist for tracks from other sources.</string>
+    <string name="partner_sync_new_local">New local copy</string>
+    <string name="partner_sync_linked">Linked: %1$s</string>
+    <string name="partner_sync_unlink">Unlink</string>
+    <string name="partner_sync_unlink_confirm">Unlink “%1$s”? Both playlists and their tracks will be kept. Linking again will merge them from scratch.</string>
+    <string name="partner_sync_unlinked">Unlinked. Both playlists are unchanged.</string>
+    <string name="partner_sync_option">%1$s · %2$d tracks</string>
+    <string name="partner_sync_pair">Service: %1$s\nLocal: %2$s</string>
+    <string name="partner_sync_loading">Checking playlists and matching tracks…</string>
+    <string name="partner_sync_saving">Applying and verifying changes…</string>
+    <string name="partner_sync_apply">Confirm sync</string>
+    <string name="partner_sync_removals">Also remove %1$d tracks locally and %2$d on the service. Keep audio files.</string>
+    <string name="partner_sync_to_local">Add locally: %1$d</string>
+    <string name="partner_sync_to_remote">Add on service: %1$d</string>
+    <string name="partner_sync_local_remove">Optional local removals: %1$d</string>
+    <string name="partner_sync_remote_remove">Optional service removals: %1$d</string>
+    <string name="partner_sync_skipped">Unmatched, skipped: %1$d</string>
+    <string name="partner_sync_conflicts">Conflicts, kept unchanged: %1$d</string>
+    <string name="partner_sync_no_changes">No changes to sync.</string>
+    <string name="partner_sync_success">Synced: %1$s</string>
+    <string name="partner_sync_login">Sign in to this service in account settings first.</string>
+    <string name="partner_sync_read_only">This playlist only supports importing. Choose a local playlist.</string>
+    <string name="partner_sync_no_writable">No playlists available to link. Check permissions or remove an existing link from the service playlist.</string>
+    <string name="partner_sync_empty_account">No playlists found on this account.</string>
+    <string name="partner_sync_read_error">Could not load playlists. Check your connection or sign in again.</string>
+    <string name="partner_sync_incomplete">Incomplete or duplicate tracks received. Sync stopped.</string>
+    <string name="partner_sync_changed">Account, playlist or link changed. Select and preview again.</string>
+    <string name="partner_sync_busy">Another playlist is syncing. Try again later.</string>
+    <string name="partner_sync_unverified">Sync incomplete. Some changes may have been saved. Check both playlists and preview again.</string>
+</resources>

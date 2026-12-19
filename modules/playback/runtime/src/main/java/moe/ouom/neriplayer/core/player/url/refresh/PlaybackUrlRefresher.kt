@@ -36,6 +36,7 @@ import moe.ouom.neriplayer.core.player.runtime.refresh.RefreshResultKind
 import moe.ouom.neriplayer.core.player.runtime.refresh.RefreshResultSideEffects
 import moe.ouom.neriplayer.core.player.runtime.refresh.RefreshSideEffectGate
 import moe.ouom.neriplayer.core.player.runtime.refresh.YouTubePlaybackRecoveryStrategy
+import moe.ouom.neriplayer.core.player.runtime.source.SongUrlRetryBudget
 import moe.ouom.neriplayer.core.player.runtime.refresh.resolveRefreshApplyAction
 import moe.ouom.neriplayer.core.player.runtime.refresh.resolveRefreshedMediaStartPosition
 import moe.ouom.neriplayer.core.player.runtime.refresh.shouldApplyRefreshResult
@@ -85,10 +86,14 @@ internal class PlaybackUrlRefresher(
     internal fun tryBeginUrlRefreshAfterPlaybackError(
         error: PlaybackException,
         song: SongItem?,
-        isOfflineCache: Boolean
+        isOfflineCache: Boolean,
+        replaceMusicStream: Boolean = false
     ): Boolean {
         if (song == null) return false
         val isLocal = LocalSongSupport.isLocalSong(song, engine.application)
+        if (replaceMusicStream && !isLocal && !isOfflineCache) {
+            return urlRefresh.tryClaimMusicErrorRefresh(playbackAttempt.requestToken)
+        }
         if (!shouldAttemptCachedPlaybackRepair(
                 error = error,
                 isOfflineCache = isOfflineCache,
@@ -184,7 +189,8 @@ internal class PlaybackUrlRefresher(
         youtubeRecoveryStrategy: YouTubePlaybackRecoveryStrategy? = null,
         cacheKeyToInvalidateBeforeResolve: String? = null,
         allowLocalSongRecovery: Boolean = false,
-        failedNeteaseAutoBiliCandidateId: String? = null
+        failedNeteaseAutoBiliCandidateId: String? = null,
+        rejectedMusicUrls: Set<String> = emptySet()
     ) {
         val song = nowPlaying.currentSong.value ?: return
         if (LocalSongSupport.isLocalSong(song, engine.application) && !allowLocalSongRecovery) return
@@ -209,7 +215,8 @@ internal class PlaybackUrlRefresher(
             resumedPlaybackCommandSource = resumedPlaybackCommandSource,
             youtubeRecoveryStrategy = youtubeRecoveryStrategy,
             cacheKeyToInvalidateBeforeResolve = cacheKeyToInvalidateBeforeResolve,
-            failedNeteaseAutoBiliCandidateId = failedNeteaseAutoBiliCandidateId
+            failedNeteaseAutoBiliCandidateId = failedNeteaseAutoBiliCandidateId,
+            rejectedMusicUrls = rejectedMusicUrls
         )
         val now = SystemClock.elapsedRealtime()
         if (urlRefresh.isCoolingDown(cacheKey, now, bypassCooldown)) {
@@ -277,9 +284,12 @@ internal class PlaybackUrlRefresher(
                 neteaseFallbackResolver.tryResolveNeteaseAutoBiliSource(song, failedCandidate = failedBiliMatch)
                     ?: SongUrlResult.Failure
             } else {
+                val replacingMusic = semantics.rejectedMusicUrls.isNotEmpty()
                 songUrlResolver.resolveSongUrl(
                     song = song,
-                    forceRefresh = PlaybackMediaItemFactory.isYouTubeSource(song),
+                    forceRefresh = replacingMusic || PlaybackMediaItemFactory.isYouTubeSource(song),
+                    rejectedMusicUrls = semantics.rejectedMusicUrls,
+                    retryBudget = if (replacingMusic) SongUrlRetryBudget(0) else SongUrlRetryBudget(),
                     youtubeRecoveryStrategy = semantics.youtubeRecoveryStrategy,
                     sideEffects = RefreshResolverSideEffects(refreshSideEffectGate(request, song)),
                     playbackRequestTokenOverride = semantics.requestGeneration,
@@ -395,7 +405,9 @@ internal class PlaybackUrlRefresher(
                     if (held) return
                 }
                 if (!gate.runMutation {
-                        events.postPlayerEvent(PlayerEvent.ShowError(events.getLocalizedString(CoreCommonR.string.player_playback_network_error)))
+                        val message = if (semantics.rejectedMusicUrls.isNotEmpty()) CoreCommonR.string.player_invalid_music_response
+                            else CoreCommonR.string.player_playback_network_error
+                        events.postPlayerEvent(PlayerEvent.ShowError(events.getLocalizedString(message)))
                     }
                 ) return
                 withContext(Dispatchers.Main) {
@@ -549,7 +561,8 @@ private fun buildRefreshRequestSemantics(
     resumedPlaybackCommandSource: PlaybackCommandSource?,
     youtubeRecoveryStrategy: YouTubePlaybackRecoveryStrategy? = null,
     cacheKeyToInvalidateBeforeResolve: String? = null,
-    failedNeteaseAutoBiliCandidateId: String? = null
+    failedNeteaseAutoBiliCandidateId: String? = null,
+    rejectedMusicUrls: Set<String> = emptySet()
 ) = RefreshRequestSemantics(
     songKey = songKey,
     requestGeneration = requestGeneration,
@@ -562,7 +575,8 @@ private fun buildRefreshRequestSemantics(
     resumedPlaybackCommandSource = resumedPlaybackCommandSource,
     youtubeRecoveryStrategy = youtubeRecoveryStrategy,
     cacheKeyToInvalidateBeforeResolve = cacheKeyToInvalidateBeforeResolve,
-    failedNeteaseAutoBiliCandidateId = failedNeteaseAutoBiliCandidateId
+    failedNeteaseAutoBiliCandidateId = failedNeteaseAutoBiliCandidateId,
+    rejectedMusicUrls = rejectedMusicUrls
 )
 
 internal interface PlaybackUrlRefreshPort {

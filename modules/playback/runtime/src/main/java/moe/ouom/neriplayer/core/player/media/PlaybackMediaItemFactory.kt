@@ -14,6 +14,8 @@ import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.core.player.url.stripListenTogetherStreamQualityMetadata
 import moe.ouom.neriplayer.data.local.media.LocalSongSupport
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.data.model.music.partnerPlatform
+import moe.ouom.neriplayer.data.model.music.partnerAudioId
 import moe.ouom.neriplayer.data.model.SongSourceTags
 import moe.ouom.neriplayer.data.model.stableKey
 import moe.ouom.neriplayer.platform.youtube.api.transport.extractYouTubeMusicVideoId
@@ -39,18 +41,14 @@ internal object PlaybackMediaItemFactory {
             return youtubeSongCacheKey(song, youtubeQualityOverride, youtubePreferM4a, youtubeQuality)
         }
         if (isBiliSource(song)) return biliSongCacheKey(song, biliQuality)
-        customPlatformCacheKey(song, neteaseQuality())?.let { return it }
-        return neteaseCacheKey(song.id, neteaseQuality(), neteaseFallbackEnabled())
+        val quality = neteaseQuality()
+        customPlatformCacheKey(song, quality)?.let { return it }
+        return neteaseCacheKey(song.id, quality, neteaseFallbackEnabled())
     }
 
     internal fun customPlatformCacheKey(song: SongItem, quality: String): String? {
-        val source = when {
-            song.channelId == "qq" || song.album.startsWith("QQMusic") -> "qq"
-            song.channelId == "kugou" || song.album.startsWith("Kugou") -> "kugou"
-            song.channelId == "kuwo" || song.album.startsWith("Kuwo") -> "kuwo"
-            else -> return null
-        }
-        val id = song.audioId?.takeIf { it.isNotBlank() } ?: return null
+        val source = song.partnerPlatform()?.channel ?: return null
+        val id = song.partnerAudioId() ?: return "$source-unresolved-${song.id}-$quality"
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
             .joinToString("") { "%02x".format(it) }
         return "$source-$hash-$quality"

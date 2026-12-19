@@ -22,6 +22,7 @@ internal fun kugouLxMatch(song: JSONObject): PlatformMatch? {
     }
     return PlatformMatch(id, mapOf(
         "hash" to hash,
+        "mixsongid" to song.optString("MixSongID"),
         "albumId" to song.optString("AlbumID"),
         "album_id" to song.optString("AlbumID"),
         "albumName" to song.optString("AlbumName")

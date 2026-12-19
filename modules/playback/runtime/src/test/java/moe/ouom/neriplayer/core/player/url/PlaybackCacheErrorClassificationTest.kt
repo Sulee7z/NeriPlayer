@@ -7,8 +7,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import moe.ouom.neriplayer.core.player.url.refresh.shouldInvalidateCacheForPlaybackRecovery
 import moe.ouom.neriplayer.core.player.url.refresh.shouldInvalidateCachedResourceForPlaybackRecovery
+import moe.ouom.neriplayer.core.player.url.refresh.shouldReplaceMusicStream
+import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.data.model.playback.PlaybackAudioSource
 
 class PlaybackCacheErrorClassificationTest {
+    @Test fun `container rejection replaces remote music only and never attempts to repair a device decoder`() {
+        val song = SongItem(2L, "Track", "Artist", "Album", 0L, 294000L, null)
+        val url = "https://cdn.test/song"
+        val unsupported = error(PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
+        for (channel in listOf("kg", "kw", "qq", "netease")) {
+            val track = song.copy(channelId = channel)
+            assertTrue(shouldReplaceMusicStream(unsupported, track, url, null, null))
+            assertTrue(shouldReplaceMusicStream(error(PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE), track, url, null, null))
+            assertFalse(shouldReplaceMusicStream(unsupported, track, "content://media/123", null, null))
+            assertFalse(shouldReplaceMusicStream(unsupported, track, "http://offline.cache/xyz", null, null))
+            assertFalse(shouldReplaceMusicStream(unsupported, track, url, null, PlaybackAudioSource.BILIBILI))
+            assertFalse(shouldReplaceMusicStream(error(PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED), track, url, null, null))
+        }
+        assertTrue(shouldReplaceMusicStream(unsupported, song, url, "custom-source-hash", null))
+        assertFalse(shouldReplaceMusicStream(unsupported, song.copy(channelId = "youtubeMusic"), url, null, null))
+    }
 
     @Test
     fun `transport failures and plain timeouts invalidate the cached resource`() {

@@ -9,11 +9,11 @@ import moe.ouom.neriplayer.data.ltw.mapping.MAX_LISTEN_TOGETHER_STREAM_URL_CANDI
 import moe.ouom.neriplayer.data.ltw.mapping.trustedListenTogetherStreamUrls
 import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.core.player.url.lanPlayableStreamUrls
+import moe.ouom.neriplayer.core.player.url.shareableListenTogetherStreamUrls
 import moe.ouom.neriplayer.core.player.url.CustomPlatformPlayback
 import moe.ouom.neriplayer.core.player.url.customPlatformKey
 import moe.ouom.neriplayer.core.player.runtime.refresh.RefreshResolverSideEffects
 import moe.ouom.neriplayer.core.player.runtime.refresh.RefreshSideEffectGate
-import moe.ouom.neriplayer.data.model.playback.SongUrlResult
 
 internal class ShareablePlaybackStreams(
     private val netease: NeteasePlaybackUrls,
@@ -36,7 +36,7 @@ internal class ShareablePlaybackStreams(
                     song, true, RefreshResolverSideEffects(RefreshSideEffectGate { false }), forceRefresh
                 )
                 ShareableListenTogetherStreamResolution(
-                    listOfNotNull((result as? SongUrlResult.Success)?.url?.takeIf(::isDirectStreamUrl)), false
+                    result?.let(::shareableListenTogetherStreamUrls).orEmpty(), false
                 )
             }
             PlaybackMediaItemFactory.isYouTubeSource(song) -> youtube.resolveYouTubeListenTogetherShareableStreams(song, progressiveRelay, firstQualityOnly, forceRefresh, youtubeRecovery)

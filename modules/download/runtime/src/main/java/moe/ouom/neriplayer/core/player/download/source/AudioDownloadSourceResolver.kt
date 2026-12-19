@@ -14,6 +14,8 @@ import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.platform.netease.api.playback.parser.NeteasePlaybackResponseParser
 import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.data.model.download.DownloadFailureReason
+import moe.ouom.neriplayer.data.model.music.partnerPlatform
+import moe.ouom.neriplayer.platform.customsource.resolvePartnerSongUrls
 import moe.ouom.neriplayer.platform.subsonic.api.SubsonicException
 import moe.ouom.neriplayer.data.model.bilibili.playback.BiliAudioStreamInfo
 import moe.ouom.neriplayer.platform.youtube.api.transport.extractYouTubeMusicVideoId
@@ -44,24 +46,14 @@ internal class RetryableDownloadFailureException(
 internal object AudioDownloadSourceResolver {
     private const val TAG = "NERI-Downloader"
 
-    internal fun customPlatform(song: SongItem): String? = when {
-        song.channelId == "qq" || song.album.startsWith("QQMusic") -> "tx"
-        song.channelId == "kugou" || song.album.startsWith("Kugou") -> "kg"
-        song.channelId == "kuwo" || song.album.startsWith("Kuwo") -> "kw"
-        else -> null
-    }
+    internal fun customPlatform(song: SongItem): String? = song.partnerPlatform()?.lxKey
 
-    internal suspend fun resolveCustom(song: SongItem, quality: String): ResolvedDownloadSource? {
-        val platform = customPlatform(song) ?: return null
-        val id = song.audioId?.takeIf { it.isNotBlank() } ?: return null
+    internal suspend fun resolveCustom(
+        song: SongItem, quality: String, rejectedUrls: Set<String> = emptySet()
+    ): ResolvedDownloadSource? {
         val sources = DownloadHosts.sources
-        val url = sources.customSourceManager?.resolveSongByPlatform(song, platform, id, qualityKey = quality, forceRefresh = true)
-            ?: when (platform) {
-                "tx" -> sources.qqMusicApi?.resolveSongPlayUrl(id, forceRefresh = true)
-                "kg" -> sources.kugouApi?.resolvePlayUrl(id)
-                "kw" -> sources.kuwoApi?.resolvePlayUrl(id)
-                else -> null
-            }
+        val url = resolvePartnerSongUrls(song, quality, sources.customSourceManager, sources.qqMusicApi,
+            sources.kugouApi, sources.kuwoApi, forceRefresh = true, rejectedUrls = rejectedUrls).firstOrNull()
         return url?.let { ResolvedDownloadSource(it, guessMimeFromUrl(it),
             fileExtensionHint = extFromUrl(it), durationMs = song.durationMs.takeIf { duration -> duration > 0L }) }
     }

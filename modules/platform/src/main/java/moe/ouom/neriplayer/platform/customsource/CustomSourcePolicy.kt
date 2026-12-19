@@ -1,6 +1,7 @@
 package moe.ouom.neriplayer.platform.customsource
 
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import moe.ouom.neriplayer.platform.stream.mediaUrl
+import moe.ouom.neriplayer.platform.kuwo.api.isKuwoNoticeAudio
 
 internal fun selectCustomSourceQuality(requested: String, supported: List<String>): String? {
     if (supported.isEmpty()) return requested
@@ -13,7 +14,5 @@ internal fun selectCustomSourceQuality(requested: String, supported: List<String
 
 internal fun validatedCustomSourceUrl(raw: String?): String? {
     val value = raw?.trim()?.takeIf { it.isNotBlank() && it.length <= 2048 && it != "null" } ?: return null
-    val url = value.toHttpUrlOrNull() ?: return null
-    if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
-    return value
+    return mediaUrl(value)?.takeUnless(::isKuwoNoticeAudio)
 }

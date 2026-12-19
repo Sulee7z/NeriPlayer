@@ -10,6 +10,32 @@ import moe.ouom.neriplayer.core.player.media.PlaybackMediaItemFactory
 import moe.ouom.neriplayer.core.player.runtime.refresh.YouTubePlaybackRecoveryStrategy
 import moe.ouom.neriplayer.data.local.media.LocalSongSupport
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.data.model.music.partnerPlatform
+import moe.ouom.neriplayer.data.model.playback.PlaybackAudioSource
+import moe.ouom.neriplayer.data.model.server.isServerSong
+
+internal fun PlaybackException.isInvalidMusicResponse(): Boolean =
+    errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+        errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+        errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE
+
+internal fun shouldReplaceMusicStream(
+    error: PlaybackException,
+    song: SongItem?,
+    currentUrl: String?,
+    cacheKey: String?,
+    audioSource: PlaybackAudioSource?
+): Boolean {
+    if (!error.isInvalidMusicResponse() && error.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false
+    if (song == null || song.isServerSong() || currentUrl.isNullOrBlank() ||
+        currentUrl.startsWith("http://offline.cache/") ||
+        !(currentUrl.startsWith("https://", true) || currentUrl.startsWith("http://", true))) return false
+    if (audioSource == PlaybackAudioSource.BILIBILI || audioSource == PlaybackAudioSource.YOUTUBE_MUSIC ||
+        audioSource == PlaybackAudioSource.LOCAL || audioSource == PlaybackAudioSource.SUBSONIC ||
+        PlaybackMediaItemFactory.isBiliSource(song) || PlaybackMediaItemFactory.isYouTubeSource(song)) return false
+    return song.partnerPlatform() != null || song.isNeteaseSource() ||
+        audioSource == PlaybackAudioSource.NETEASE || cacheKey?.startsWith("custom-source-") == true
+}
 
 internal fun shouldAttemptCachedPlaybackRepair(
     error: PlaybackException,

@@ -95,7 +95,7 @@ class ManagedLocalPlaybackGateTest {
         assertTrue(errorBody.contains("currentUrl = currentUrl"))
         assertTrue(errorBody.contains("allowLocalSongRecovery = failure.isLocalFileMissingRecovery"))
         assertTrue(
-            Regex("!failure\\.isLocalFileMissingRecovery &&\\n\\s+failure\\.shouldResumeAfterRecovery")
+            Regex("!failure\\.isLocalFileMissingRecovery &&\\r?\\n\\s+failure\\.shouldResumeAfterRecovery")
                 .containsMatchIn(errorBody)
         )
     }

@@ -35,6 +35,8 @@ import moe.ouom.neriplayer.core.di.AppContainer
 import moe.ouom.neriplayer.ui.navigation.LocalMiniPlayerHeight
 import moe.ouom.neriplayer.ui.viewmodel.tab.PlaylistSummary
 import moe.ouom.neriplayer.ui.theme.neriRoundedShape
+import moe.ouom.neriplayer.data.model.music.PartnerMusicPlatform
+import moe.ouom.neriplayer.ui.screen.playlist.partnerCatalog
 
 @Composable
 internal fun CustomMusicLibraryPage(
@@ -49,6 +51,9 @@ internal fun CustomMusicLibraryPage(
         else -> AppContainer.kuwoCookieRepo.cookieFlow
     }
     val cookies by cookiesFlow.collectAsStateWithLifecycle()
+    val catalog = remember(platform, cookies) { partnerCatalog(requireNotNull(PartnerMusicPlatform.channel(platform))) }
+    val readError = stringResource(R.string.partner_sync_read_error)
+    val emptyAccount = stringResource(R.string.partner_sync_empty_account)
     var retry by remember(platform) { mutableIntStateOf(0) }
     var playlists by remember(platform) { mutableStateOf<List<PlaylistSummary>>(emptyList()) }
     var loading by remember(platform) { mutableStateOf(false) }
@@ -60,25 +65,26 @@ internal fun CustomMusicLibraryPage(
         loading = true
         error = null
         try {
-            playlists = when (platform) {
+            playlists = if (catalog.signedIn) {
+                catalog.lists().map {
+                    PlaylistSummary(it.id, it.title, it.cover.orEmpty(), 0, it.count, platform, catalog.account)
+                }.also { if (it.isEmpty()) error = emptyAccount }
+            } else when (platform) {
                 "qq" -> {
                     val api = AppContainer.qqMusicApi
-                    val own = if (api.hasLogin()) api.getUserPlaylists(cookies["uin"].orEmpty()) else emptyList()
-                    (own.ifEmpty { api.getHotPlaylists() }).map {
+                    api.getHotPlaylists().map {
                         PlaylistSummary(it.dissId, it.title, it.picUrl.orEmpty(), it.listenCount, it.songCount, source = platform)
                     }
                 }
                 "kugou" -> {
                     val api = AppContainer.kugouApi
-                    val own = cookies["userid"]?.let { api.getUserPlaylists(it) }.orEmpty()
-                    (own.ifEmpty { api.getHotPlaylists() }).map {
+                    api.getHotPlaylists().map {
                         PlaylistSummary(it.specialId, it.title, it.picUrl.orEmpty(), it.listenCount, it.songCount, source = platform)
                     }
                 }
                 else -> {
                     val api = AppContainer.kuwoApi
-                    val own = cookies["userid"]?.let { api.getUserPlaylists(it) }.orEmpty()
-                    (own.ifEmpty { api.getHotPlaylists() }).map {
+                    api.getHotPlaylists().map {
                         PlaylistSummary(it.playlistId, it.title, it.picUrl.orEmpty(), it.listenCount, it.songCount, source = platform)
                     }
                 }
@@ -86,7 +92,7 @@ internal fun CustomMusicLibraryPage(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            error = failure.message
+            error = readError
         } finally { loading = false }
     }
     CustomMusicLibraryContent(playlists, listState, loading, error, offlineMode, { retry++ }, onClick)

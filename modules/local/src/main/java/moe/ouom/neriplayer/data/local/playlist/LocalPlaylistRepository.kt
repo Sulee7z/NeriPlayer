@@ -20,6 +20,8 @@ import moe.ouom.neriplayer.data.local.media.preferredLocalMediaReference
 import moe.ouom.neriplayer.data.local.playlist.editing.LocalPlaylistMembership
 import moe.ouom.neriplayer.data.local.playlist.editing.LocalPlaylistMetadata
 import moe.ouom.neriplayer.data.local.playlist.editing.LocalPlaylistOrdering
+import moe.ouom.neriplayer.data.local.playlist.editing.filterNewSongs
+import moe.ouom.neriplayer.data.local.playlist.editing.nextPlaylistSongAddedAt
 import moe.ouom.neriplayer.data.local.playlist.editing.PLAYLIST_NAME_LIMIT
 import moe.ouom.neriplayer.data.local.playlist.editing.validExplicitLocalSourceReference
 import moe.ouom.neriplayer.data.local.playlist.persistence.LocalPlaylistBootstrap
@@ -38,6 +40,7 @@ import moe.ouom.neriplayer.data.model.netease.playlist.NeteaseLikeSyncPlan
 import moe.ouom.neriplayer.data.model.netease.playlist.NeteaseLikeSyncResult
 import moe.ouom.neriplayer.data.model.netease.playlist.NeteaseRemotePlaylist
 import moe.ouom.neriplayer.data.model.playlist.LocalPlaylist
+import moe.ouom.neriplayer.data.model.playlist.DISPLAY_ORDER_SONG_ORDER_VERSION
 import moe.ouom.neriplayer.data.model.playlist.LocalPlaylistDeleteResult
 import moe.ouom.neriplayer.data.model.playlist.LocalPlaylistSongAddResult
 import moe.ouom.neriplayer.data.model.playlist.LocalPlaylistSongDeleteResult
@@ -169,6 +172,29 @@ class LocalPlaylistRepository private constructor(
 
     suspend fun createPlaylistWithPreparedSongs(name: String, songs: List<SongItem>): LocalPlaylist =
         ordering.createPlaylistWithPreparedSongs(name, songs)
+
+    internal fun canLinkPartnerPlaylist(playlist: LocalPlaylist) =
+        playlist.id > 0 && !SystemLocalPlaylists.isSystemPlaylist(playlist, context)
+
+    /** Compare and commit under the same lock as manual edits. No network I/O inside this block. */
+    internal suspend fun applyPartnerChanges(
+        expected: LocalPlaylist, additions: List<SongItem>, removals: List<SongItem>
+    ): LocalPlaylist = bootstrap.commitPlaylistMutation {
+        val current = state.playlists.value.singleOrNull { it.id == expected.id }
+        check(current == expected && !SystemLocalPlaylists.isSystemPlaylist(expected, context))
+        if (additions.isEmpty() && removals.isEmpty()) return@commitPlaylistMutation expected
+        val remaining = expected.songs.filterNot(removals.toSet()::contains)
+        val now = System.currentTimeMillis()
+        val added = membership.stampSongsForPlaylistInsert(filterNewSongs(remaining, additions),
+            nextPlaylistSongAddedAt(expected, now))
+        check(added.size == additions.size && remaining.size == expected.songs.size - removals.size)
+        val next = expected.copy(songs = (added + remaining).toMutableList(), modifiedAt = now,
+            songOrderVersion = DISPLAY_ORDER_SONG_ORDER_VERSION)
+        val changes = membership.buildPlaylistSongDeletionMutation(expected.id, removals, now) +
+            membership.buildPlaylistSongDeletionRemoval(expected.id, added)
+        publication.publishLocked(state.playlists.value.map { if (it.id == expected.id) next else it }, syncMutation = changes)
+        state.playlists.value.single { it.id == expected.id }
+    }
 
     suspend fun addToFavorites(song: SongItem) = ordering.addToFavorites(song)
 

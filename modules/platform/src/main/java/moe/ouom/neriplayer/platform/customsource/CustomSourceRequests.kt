@@ -50,6 +50,24 @@ internal suspend fun searchCustomSourcePlatforms(
     search: suspend (String) -> PlatformMatch?
 ): List<Pair<String, PlatformMatch?>> = coroutineScope {
     platforms.map { platform ->
-        async { platform to withTimeoutOrNull(timeoutMs) { search(platform) } }
+        async {
+            val match = try {
+                withTimeoutOrNull(timeoutMs) { search(platform) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            platform to match
+        }
     }.awaitAll()
+}
+
+internal fun alternateLxPlatforms(
+    original: String, sources: List<CustomAudioSource>, canMatchNetease: Boolean
+): List<String> = listOf("kw", "kg", "tx", "wy", "mg").filter { platform ->
+    platform != original && (platform != "wy" || canMatchNetease) && sources.any { source ->
+        source.enabled && (source.supportedSources[platform]?.isNotEmpty() == true ||
+            (platform != "wy" && source.supportedSources.isEmpty()))
+    }
 }

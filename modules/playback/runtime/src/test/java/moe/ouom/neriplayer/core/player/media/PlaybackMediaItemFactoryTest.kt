@@ -16,6 +16,17 @@ import org.mockito.Mockito.mockStatic
 class PlaybackMediaItemFactoryTest {
     private val context = mock(Context::class.java)
 
+    @Test fun `partner aliases share the correct namespace without using NetEase keys`() {
+        val reads = mutableListOf<String>()
+        for ((channel, alias) in listOf("qq" to "tx", "kugou" to "KG", "kuwo" to "kw")) {
+            val explicit = song(channelId = channel, audioId = "123")
+            val legacy = explicit.copy(channelId = alias, audioId = null, sourceStableKey = "$channel:123")
+            assertEquals(key(explicit, reads), key(legacy, reads))
+            assertTrue(key(explicit.copy(audioId = null), reads).startsWith("$channel-"))
+        }
+        assertTrue(key(song(channelId = "netease", album = "Kuwo Live"), reads).startsWith("netease-"))
+    }
+
     @Test
     fun `PlayerManager source predicates retain media owner classification`() {
         assertTrue(PlayerManager.isYouTubeMusicTrack(song(mediaUri = "https://youtu.be/video")))

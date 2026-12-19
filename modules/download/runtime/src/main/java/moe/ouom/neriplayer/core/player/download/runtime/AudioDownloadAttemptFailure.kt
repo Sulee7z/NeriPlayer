@@ -28,6 +28,7 @@ import moe.ouom.neriplayer.core.player.download.transfer.AudioDownloadTransferPo
 import moe.ouom.neriplayer.core.player.download.transfer.AudioHlsResumeStore
 import moe.ouom.neriplayer.data.identity.stableKey
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.data.model.download.execution.DownloadCoreCommitPhase
 import moe.ouom.neriplayer.data.traffic.hasConfirmedInternetAccess
 import moe.ouom.neriplayer.platform.subsonic.api.SubsonicException
 
@@ -278,6 +279,18 @@ internal class AudioDownloadAttemptFailure(
             )
         }
         references.clearPartialSidecarReferences(songKey, operationId = effectiveOperationId)
+        val rejectedUrl = state.activePartnerUrl?.takeIf {
+            state.storedAudio == null && state.coreCommitTracker.phase == DownloadCoreCommitPhase.STAGING &&
+                state.attemptNumber < TRANSIENT_DOWNLOAD_MAX_ATTEMPTS &&
+                AudioDownloadTransferPolicy.shouldReplacePartnerDownloadUrl(error)
+        }
+        if (rejectedUrl != null && state.rejectedPartnerUrls.add(rejectedUrl)) {
+            // A replacement can have a different container or encoding. Never append it to the old file.
+            state.activePartnerUrl = null
+            state.resumeMetadataAvailable = false
+            return retryAfterTransientFailure(context, song, songKey, batchSessionId, attemptId, effectiveOperationId,
+                isYouTubeMusic, state, error)
+        }
         val retryableFailure = state.storedAudio == null &&
             AudioDownloadTransferPolicy.shouldRetryDownloadFailureForSource(error, isYouTubeMusic)
         val retryAfterMs = SubsonicException.find(error)?.takeIf { it.retryable }

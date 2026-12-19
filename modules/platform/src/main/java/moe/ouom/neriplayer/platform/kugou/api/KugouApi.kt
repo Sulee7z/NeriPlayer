@@ -30,8 +30,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
+import moe.ouom.neriplayer.platform.stream.PlatformMediaCache
+import moe.ouom.neriplayer.platform.stream.mediaUrls
+import moe.ouom.neriplayer.platform.auth.PlatformLoginCookies
 
 private const val TAG = "KugouApi"
 
@@ -54,7 +57,9 @@ data class KugouSong(
     val artist: String,
     val albumName: String? = null,
     val albumId: Long = 0L,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val coverUrl: String? = null,
+    val audioId: String? = null
 )
 
 data class KugouPlaylistDetail(
@@ -75,9 +80,9 @@ class KugouApi(
     private val client: OkHttpClient,
     private val cookieProvider: () -> Map<String, String> = { emptyMap() }
 ) {
-    private val playUrlCache = ConcurrentHashMap<String, String>()
+    private val playUrlCache = PlatformMediaCache()
 
-    fun hasLogin(): Boolean = cookieProvider().isNotEmpty()
+    fun hasLogin(): Boolean = PlatformLoginCookies.hasKugou(cookieProvider())
 
     /** 热门歌单 */
     suspend fun getHotPlaylists(page: Int = 1, count: Int = 30): List<KugouPlaylistSummary> {
@@ -181,26 +186,30 @@ class KugouApi(
             val info = root.optJSONObject("info")
                 ?.optJSONObject("list")
                 ?: throw IOException("酷狗歌单不存在: $specialId")
-            val list = root.optJSONObject("list")
-                ?.optJSONObject("list")
-                ?.optJSONArray("info")
+            val preview = root.optJSONObject("list")?.optJSONObject("list")
+            val first = preview?.optJSONArray("info")
+            val total = maxOf(info.optInt("songcount"), preview?.optInt("total") ?: 0)
+            val list = if (total > (first?.length() ?: 0)) loadPlaylistPages(specialId, total, first) else first
             val songs = ArrayList<KugouSong>()
             if (list != null) {
                 for (i in 0 until list.length()) {
                     val item = list.optJSONObject(i) ?: continue
-                    val hash = item.optString("hash").takeIf { it.isNotBlank() } ?: continue
+                    val hash = (item.opt("hash") as? String)?.takeIf(String::isNotBlank)
+                        ?: (item.opt("FileHash") as? String)?.takeIf(String::isNotBlank) ?: continue
                     val filename = item.optString("filename")
-                    val dash = filename.lastIndexOf(" - ")
+                    val dash = filename.indexOf(" - ")
                     val artist = if (dash > 0) filename.substring(0, dash).trim() else ""
                     val name = if (dash > 0) filename.substring(dash + 3).trim() else filename
                     songs.add(
                         KugouSong(
                             hash = hash,
-                            name = name.ifBlank { filename },
-                            artist = artist,
-                            albumName = null,
-                            albumId = item.optLong("album_id"),
-                            durationMs = 0L
+                            name = item.optString("songname").ifBlank { name },
+                            artist = item.optString("singername").ifBlank { artist },
+                            albumName = (item.opt("album_name") as? String) ?: (item.opt("albumname") as? String),
+                            albumId = item.optLong("album_id", item.optLong("AlbumID")),
+                            durationMs = item.optLong("duration", item.optLong("Duration")).coerceIn(0L, 86_400L) * 1000L,
+                            coverUrl = (item.opt("imgurl") as? String)?.replace("{size}", "400"),
+                            audioId = item.optLong("audio_id", item.optLong("Audioid")).takeIf { it > 0 }?.toString()
                         )
                     )
                 }
@@ -212,7 +221,7 @@ class KugouApi(
                     .replace("{size}", "400")
                     .takeIf { it.isNotBlank() },
                 listenCount = info.optLong("playcount"),
-                totalSongCount = info.optInt("songcount"),
+                totalSongCount = maxOf(total, songs.size),
                 songs = songs
             )
         }
@@ -221,10 +230,12 @@ class KugouApi(
     /**
      * 解析歌曲播放地址(hash)。返回可播放直链或 null。
      */
-    suspend fun resolvePlayUrl(hash: String): String? {
-        if (hash.isBlank()) return null
-        playUrlCache[hash]?.let { return it }
-        val url = withContext(Dispatchers.IO) {
+    suspend fun resolvePlayUrl(hash: String, forceRefresh: Boolean = false): String? =
+        resolvePlayUrls(hash, forceRefresh).firstOrNull()
+
+    suspend fun resolvePlayUrls(hash: String, forceRefresh: Boolean = false): List<String> {
+        if (hash.isBlank()) return emptyList()
+        return playUrlCache.get(hash, forceRefresh, cookieProvider) { cookies ->
             try {
                 val target = "https://m.kugou.com/app/i/getSongInfo.php"
                     .toHttpUrl()
@@ -232,34 +243,52 @@ class KugouApi(
                     .addQueryParameter("cmd", "playInfo")
                     .addQueryParameter("hash", hash)
                     .build()
-                val responseJson = execute(target.toString())
-                val root = JSONObject(responseJson)
-                root.optString("url").takeIf { it.isNotBlank() }
+                parseKugouMediaUrls(JSONObject(execute(target.toString(), cookies)))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                NPLogger.d(TAG, "播放地址解析失败($hash): ${e.message}")
-                null
+                NPLogger.d(TAG, "酷狗播放地址解析失败: ${e.javaClass.simpleName}")
+                emptyList()
             }
         }
-        if (url != null) {
-            playUrlCache[hash] = url
-        }
-        return url
     }
 
-    private fun buildCookieHeader(): String {
-        val cookies = cookieProvider()
+    // The mobile page returns the same ten-song preview even for page=2.
+    private suspend fun loadPlaylistPages(specialId: Long, total: Int, preview: JSONArray?): JSONArray? {
+        val rows = JSONArray()
+        val seenPages = mutableSetOf<List<String>>()
+        for (page in 1..50) {
+            val url = "https://mobiles.kugou.com/api/v3/special/song?specialid=$specialId" +
+                "&page=$page&pagesize=100&version=9108&area_code=1"
+            val result = try {
+                JSONObject(execute(url, emptyMap())).optJSONObject("data")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                NPLogger.w(TAG, "酷狗歌单分页中断: page=$page, ${error.javaClass.simpleName}")
+                break
+            } ?: break
+            val items = result.optJSONArray("info") ?: break
+            val hashes = (0 until items.length()).map { items.optJSONObject(it)?.optString("hash").orEmpty() }
+            if (hashes.none(String::isNotBlank) || !seenPages.add(hashes)) break
+            for (index in 0 until items.length()) rows.put(items.optJSONObject(index) ?: continue)
+            val reportedTotal = result.optInt("total").takeIf { it > 0 } ?: total
+            if (rows.length() >= reportedTotal || rows.length() >= 5000) break
+        }
+        return if (rows.length() > (preview?.length() ?: 0)) rows else preview
+    }
+
+    private fun buildCookieHeader(cookies: Map<String, String>): String {
         if (cookies.isEmpty()) return ""
         return cookies.entries.joinToString("; ") { (key, value) -> "$key=$value" }
     }
 
     @Throws(IOException::class)
-    private suspend fun execute(url: String): String {
+    private suspend fun execute(url: String, cookies: Map<String, String> = cookieProvider()): String {
         val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", KUGOU_MOBILE_UA)
-        buildCookieHeader().takeIf { it.isNotBlank() }?.let { cookieHeader ->
+        buildCookieHeader(cookies).takeIf { it.isNotBlank() }?.let { cookieHeader ->
             requestBuilder.header("Cookie", cookieHeader)
         }
         return client.newCall(requestBuilder.build()).awaitResponse { response ->
@@ -269,4 +298,13 @@ class KugouApi(
             response.body.readUtf8Bounded(4 * 1024 * 1024)
         }
     }
+}
+
+internal fun parseKugouMediaUrls(root: JSONObject): List<String> {
+    val data = root.optJSONObject("data") ?: root
+    for (obj in listOf(root, data)) {
+        if (obj.optInt("status", 1) != 1 || obj.optInt("priv_status", 1) != 1 ||
+            obj.optInt("error_code", 0) != 0 || obj.optInt("errcode", 0) != 0) return emptyList()
+    }
+    return data.mediaUrls("url", "play_url", "backupUrl", "backup_url", "play_backup_url")
 }

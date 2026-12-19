@@ -115,7 +115,7 @@ class ConditionalHttpDataSourceFactory(
         upstream: HttpDataSource.Factory,
         preserveExplicitRange: Boolean = false,
     ): HttpDataSource {
-        val dataSource = ServerAwareHttpDataSource(ResumableChunkedHttpDataSource(
+        val dataSource = ServerAwareHttpDataSource(MusicResponseDataSource(ResumableChunkedHttpDataSource(
             upstreamFactory = upstream,
             transformDataSpec = { dataSpec ->
                 val host = normalizeTrustedHost(dataSpec.uri.host)
@@ -127,7 +127,7 @@ class ConditionalHttpDataSourceFactory(
                     else -> dataSpec
                 }
             }
-        ))
+        )))
         val statsRepository = trafficStatsRepository
         return if (statsRepository != null) {
             TrafficCountingHttpDataSource(

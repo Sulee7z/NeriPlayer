@@ -53,6 +53,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,8 @@ import kotlinx.coroutines.withContext
 import moe.ouom.neriplayer.common.R
 import moe.ouom.neriplayer.platform.kugou.api.KugouPlaylistDetail
 import moe.ouom.neriplayer.platform.kuwo.api.KuwoPlaylistDetail
+import moe.ouom.neriplayer.platform.playlist.toPartnerSong
+import moe.ouom.neriplayer.data.model.music.PartnerMusicPlatform
 import moe.ouom.neriplayer.core.di.AppContainer
 import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.data.identity.stableKey
@@ -102,17 +105,29 @@ fun KugouKuwoPlaylistDetailScreen(
     offlineMode: Boolean = false
 ) {
     val offlineError = stringResource(R.string.qq_playlist_offline_unavailable)
+    val provider = if (platform == KugouKuwoPlatform.KUGOU) PartnerMusicPlatform.KUGOU else PartnerMusicPlatform.KUWO
+    val catalog = rememberPartnerCatalog(provider)
+    val changed = stringResource(R.string.partner_sync_changed)
+    val readError = stringResource(R.string.partner_sync_read_error)
+    var revision by androidx.compose.runtime.remember(playlist) { androidx.compose.runtime.mutableIntStateOf(0) }
     val state by produceState<KKPlaylistUiState>(
         initialValue = KKPlaylistUiState.Loading,
-        key1 = playlist.id,
-        key2 = platform,
-        key3 = offlineMode
+        key1 = playlist,
+        key2 = catalog,
+        key3 = offlineMode to revision
     ) {
+        value = KKPlaylistUiState.Loading
         value = if (offlineMode) {
             KKPlaylistUiState.Error(offlineError)
+        } else if (playlist.partnerAccount != null && (!catalog.signedIn || playlist.partnerAccount != catalog.account)) {
+            KKPlaylistUiState.Error(changed)
         } else {
             withContext(Dispatchers.IO) {
                 runCatching {
+                    if (playlist.partnerAccount != null) {
+                        val snapshot = catalog.read(playlist.asPartnerList(provider))
+                        return@runCatching KKPlaylistUiState.Ready(playlist.name, playlist.picUrl, snapshot.tracks.map { it.song })
+                    }
                     when (platform) {
                         KugouKuwoPlatform.KUGOU -> {
                             val detail: KugouPlaylistDetail =
@@ -120,25 +135,7 @@ fun KugouKuwoPlaylistDetailScreen(
                             KKPlaylistUiState.Ready(
                                 title = detail.title,
                                 coverUrl = detail.coverUrl,
-                                songs = detail.songs.map { song ->
-                                    val mid = song.hash
-                                    SongItem(
-                                        id = mid.hashCode().toLong() and 0x7fffffffL,
-                                        name = song.name,
-                                        artist = song.artist,
-                                        album = if (song.albumName.isNullOrBlank()) {
-                                            "Kugou"
-                                        } else {
-                                            "Kugou${song.albumName}"
-                                        },
-                                        albumId = 0L,
-                                        durationMs = song.durationMs,
-                                        coverUrl = null,
-                                        audioId = mid,
-                                        channelId = "kugou",
-                                        sourceStableKey = "kugou:$mid"
-                                    )
-                                }
+                                songs = detail.songs.map { it.toPartnerSong(detail.coverUrl) }
                             )
                         }
 
@@ -148,31 +145,16 @@ fun KugouKuwoPlaylistDetailScreen(
                             KKPlaylistUiState.Ready(
                                 title = detail.title,
                                 coverUrl = detail.coverUrl,
-                                songs = detail.songs.map { song ->
-                                    val mid = song.mid
-                                    SongItem(
-                                        id = mid.hashCode().toLong() and 0x7fffffffL,
-                                        name = song.name,
-                                        artist = song.artist,
-                                        album = if (song.albumName.isNullOrBlank()) {
-                                            "Kuwo"
-                                        } else {
-                                            "Kuwo${song.albumName}"
-                                        },
-                                        albumId = 0L,
-                                        durationMs = song.durationMs,
-                                        coverUrl = null,
-                                        audioId = mid,
-                                        channelId = "kuwo",
-                                        sourceStableKey = "kuwo:$mid"
-                                    )
-                                }
+                                songs = detail.songs.map { it.toPartnerSong(detail.coverUrl) }
                             )
                         }
                     }
                 }.fold(
                     onSuccess = { it },
-                    onFailure = { KKPlaylistUiState.Error(it.message ?: "unknown") }
+                    onFailure = {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        KKPlaylistUiState.Error(readError)
+                    }
                 )
             }
         }
@@ -195,6 +177,8 @@ fun KugouKuwoPlaylistDetailScreen(
                     }
                 },
                 actions = {
+                    if (!offlineMode && ready != null) PartnerSyncAction(remote = playlist.asPartnerList(provider),
+                        expectedAccount = playlist.partnerAccount, onApplied = { revision++ })
                     HapticIconButton(
                         enabled = songs.isNotEmpty(),
                         onClick = { onSongClick(songs, 0) }

@@ -123,7 +123,7 @@ object PlatformSongMatcher {
 
     // ---------------- 酷我 ----------------
     private suspend fun searchKuwo(name: String, artist: String, durationMs: Long): PlatformMatch? {
-        val url = "http://search.kuwo.cn/r.s?client=kt&all=${enc("$name $artist".trim())}&pn=0&rn=10" +
+        val url = "https://search.kuwo.cn/r.s?client=kt&all=${enc("$name $artist".trim())}&pn=0&rn=10" +
             "&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1" +
             "&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1"
         val body = get(url) ?: return null
@@ -141,7 +141,9 @@ object PlatformSongMatcher {
         }
         if (best == null || bestScore < MATCH_THRESHOLD) return null
         val rid = best.optString("MUSICRID").removePrefix("MUSIC_")
-        return rid.takeIf { it.isNotBlank() }?.let { PlatformMatch(it) }
+        return rid.takeIf { it.toLongOrNull()?.let { id -> id > 0 } == true }?.let {
+            PlatformMatch(it, mapOf("albumId" to best.optString("ALBUMID"), "albumName" to best.optString("ALBUM")))
+        }
     }
 
     // ---------------- 酷狗 ----------------
@@ -160,6 +162,7 @@ object PlatformSongMatcher {
                 !listOf("FileHash", "HQFileHash", "SQFileHash", "ResFileHash").any {
                     item.optString(it).equals(nativeId, ignoreCase = true)
                 }) continue
+            if (nativeId != null) return kugouLxMatch(item)
             val itemName = item.optString("SongName", item.optString("FileName"))
             val itemArtist = item.optString("SingerName")
             val score = scoreMatch(name, artist, itemName, itemArtist, durationMs, item.optLong("Duration", -1L) * 1000)
@@ -204,6 +207,7 @@ object PlatformSongMatcher {
         for (i in 0 until list.length()) {
             val item = list.optJSONObject(i) ?: continue
             if (nativeId != null && nativeId != item.optString("songmid").ifBlank { item.optString("mid") }) continue
+            if (nativeId != null) return tencentLxMatch(item)
             val itemName = item.optString("title").ifBlank { item.optString("songname") }.ifBlank { item.optString("name") }
             val singers = item.optJSONArray("singer")
             val itemArtist = buildString {
@@ -263,7 +267,7 @@ object PlatformSongMatcher {
      * 用歌名相似度(权重最高) + 歌手是否命中 + 时长接近程度给候选打分。
      * 名字都对不上时直接短路返回低分,不必再看歌手/时长。
      */
-    private fun scoreMatch(
+    internal fun scoreMatch(
         wantName: String, wantArtist: String,
         gotName: String, gotArtist: String,
         wantDurationMs: Long, gotDurationMs: Long
@@ -272,10 +276,11 @@ object PlatformSongMatcher {
         if (nameScore < 0.75) return 0.0
         var score = nameScore * 0.7
 
-        val wantArtists = normalize(wantArtist).split('/', ',', '、', '&')
-            .map { it.trim() }.filter { it.isNotEmpty() }
-        val gotArtistNorm = normalize(gotArtist)
-        val artistHit = wantArtists.isEmpty() || wantArtists.any { gotArtistNorm.contains(it) }
+        fun artists(value: String) = value.split('/', ',', '，', '、', '&', '；', ';')
+            .map(::normalize).filter(String::isNotEmpty)
+        val wantArtists = artists(wantArtist)
+        val gotArtists = artists(gotArtist)
+        val artistHit = wantArtists.isEmpty() || wantArtists.any { it in gotArtists }
         if (!artistHit) return 0.0
         score += if (artistHit) 0.25 else 0.0
 
@@ -284,14 +289,14 @@ object PlatformSongMatcher {
             score += when {
                 diffSec <= 3 -> 0.05
                 diffSec <= 8 -> 0.0
-                else -> -0.15 // 时长差太多,大概率是翻唱/伴奏/live 版本
+                else -> return 0.0 // Do not substitute a different recording with the same title.
             }
         }
         return score
     }
 
     private fun normalize(s: String): String =
-        s.lowercase().replace(Regex("[\\s()\\[\\]（）【】\\-_·.,，。!！?？]"), "")
+        s.lowercase().replace(Regex("</?em>"), "").replace(Regex("[\\s()\\[\\]（）【】\\-_·.,，。!！?？]"), "")
 
     /** 基于最长公共子序列的相似度,足够区分"基本同名"与"名字对不上"这两种情况。 */
     private fun similarity(a: String, b: String): Double {

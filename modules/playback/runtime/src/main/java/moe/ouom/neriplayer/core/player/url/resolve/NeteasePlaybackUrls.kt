@@ -58,7 +58,8 @@ internal class NeteasePlaybackUrls(
         deferAutoBiliAlternates: Boolean = false,
         retryFollows: (SongUrlFailureKind) -> Boolean = { false },
         allowCustomSources: Boolean = true,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        rejectedUrls: Set<String> = emptySet()
     ): SongUrlResult = withContext(Dispatchers.IO) {
         var triedCustom = false
         var triedOtherPlatforms = false
@@ -67,12 +68,12 @@ internal class NeteasePlaybackUrls(
         suspend fun custom(): SongUrlResult.Success? {
             if (triedCustom) return null
             triedCustom = true
-            return resolveNeteaseCustomAudio(song, manager, effectiveQuality, forceRefresh)
+            return resolveNeteaseCustomAudio(song, manager, effectiveQuality, forceRefresh, rejectedUrls)
         }
         suspend fun otherPlatforms(): SongUrlResult.Success? {
             if (triedOtherPlatforms) return null
             triedOtherPlatforms = true
-            return resolveNeteaseOtherSourceAudio(song, manager, effectiveQuality, forceRefresh)
+            return resolveNeteaseOtherSourceAudio(song, manager, effectiveQuality, forceRefresh, rejectedUrls)
         }
         try {
             runCatchingNonCancellation { manager?.repository?.load() }
@@ -119,6 +120,10 @@ internal class NeteasePlaybackUrls(
 
                     is NeteasePlaybackResponseParser.PlaybackResult.Success -> {
                         val success = buildNeteaseResolutionSuccess(song, parsed, quality)
+                        if (success.url in rejectedUrls || parsed.url in rejectedUrls) {
+                            lastFailureReason = NeteasePlaybackResponseParser.FailureReason.NO_PLAY_URL
+                            continue
+                        }
                         if (parsed.notice != NeteasePlaybackResponseParser.Notice.PREVIEW_CLIP) {
                             if (quality != effectiveQuality) {
                                 NPLogger.w(

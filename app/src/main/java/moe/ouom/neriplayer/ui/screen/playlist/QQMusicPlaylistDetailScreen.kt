@@ -25,7 +25,6 @@ package moe.ouom.neriplayer.ui.screen.playlist
  */
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +38,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import moe.ouom.neriplayer.ui.theme.neriRoundedShape
@@ -57,6 +55,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import moe.ouom.neriplayer.data.model.music.PartnerMusicPlatform
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -73,8 +74,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import moe.ouom.neriplayer.common.R
 import moe.ouom.neriplayer.platform.qq.api.QQMusicApi
-import moe.ouom.neriplayer.platform.qq.api.QQPlaylistDetail
-import moe.ouom.neriplayer.platform.qq.api.QQMusicSongBuilder
 import moe.ouom.neriplayer.platform.qq.api.toSongItem
 import moe.ouom.neriplayer.core.di.AppContainer
 import moe.ouom.neriplayer.data.model.SongItem
@@ -86,7 +85,10 @@ import moe.ouom.neriplayer.ui.screen.playlist.detail.PlaylistModernSongRow
 
 private sealed interface QQPlaylistUiState {
     data object Loading : QQPlaylistUiState
-    data class Ready(val detail: QQPlaylistDetail) : QQPlaylistUiState
+    data class Ready(
+        val title: String, val coverUrl: String?, val creator: String?,
+        val listenCount: Long, val totalSongCount: Int, val songs: List<SongItem>
+    ) : QQPlaylistUiState
     data class Error(val message: String) : QQPlaylistUiState
 }
 
@@ -99,28 +101,44 @@ fun QQMusicPlaylistDetailScreen(
     offlineMode: Boolean = false
 ) {
     val api: QQMusicApi = remember { AppContainer.qqMusicApi }
+    val catalog = rememberPartnerCatalog(PartnerMusicPlatform.QQ)
+    val changed = stringResource(R.string.partner_sync_changed)
+    val readError = stringResource(R.string.partner_sync_read_error)
+    var revision by remember(playlist) { mutableIntStateOf(0) }
     val offlineError = stringResource(R.string.qq_playlist_offline_unavailable)
     val state by produceState<QQPlaylistUiState>(
         initialValue = QQPlaylistUiState.Loading,
-        key1 = playlist.id,
-        key2 = offlineMode
+        key1 = playlist,
+        key2 = offlineMode to revision,
+        key3 = catalog
     ) {
+        value = QQPlaylistUiState.Loading
         value = if (offlineMode) {
             QQPlaylistUiState.Error(offlineError)
+        } else if (playlist.partnerAccount != null && (!catalog.signedIn || playlist.partnerAccount != catalog.account)) {
+            QQPlaylistUiState.Error(changed)
         } else {
             withContext(Dispatchers.IO) {
-                runCatching { api.getPlaylistDetail(playlist.id, num = 100) }
-                    .fold(
-                        onSuccess = { QQPlaylistUiState.Ready(it) },
-                        onFailure = { QQPlaylistUiState.Error(it.message ?: "unknown") }
-                    )
+                try {
+                    if (playlist.partnerAccount != null) {
+                        val snapshot = catalog.read(playlist.asPartnerList(PartnerMusicPlatform.QQ))
+                        QQPlaylistUiState.Ready(playlist.name, playlist.picUrl, null, playlist.playCount,
+                            snapshot.tracks.size, snapshot.tracks.map { it.song })
+                    } else {
+                        val detail = api.getPlaylistDetail(playlist.id, num = 100)
+                        QQPlaylistUiState.Ready(detail.title, detail.coverUrl, detail.creator, detail.listenCount,
+                            detail.totalSongCount, detail.songs.map { it.toSongItem() })
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    QQPlaylistUiState.Error(readError)
+                }
             }
         }
     }
-    val detail = (state as? QQPlaylistUiState.Ready)?.detail
-    val songs = remember(detail) {
-        detail?.songs?.map { it.toSongItem() }.orEmpty()
-    }
+    val detail = state as? QQPlaylistUiState.Ready
+    val songs = detail?.songs.orEmpty()
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -137,6 +155,8 @@ fun QQMusicPlaylistDetailScreen(
                     }
                 },
                 actions = {
+                    if (!offlineMode && detail != null) PartnerSyncAction(remote = playlist.asPartnerList(PartnerMusicPlatform.QQ),
+                        expectedAccount = playlist.partnerAccount, onApplied = { revision++ })
                     HapticIconButton(
                         enabled = songs.isNotEmpty(),
                         onClick = { onSongClick(songs, 0) }
@@ -195,7 +215,7 @@ fun QQMusicPlaylistDetailScreen(
                 ) {
                     item(key = "qq_playlist_header") {
                         QQPlaylistHeader(
-                            detail = current.detail,
+                            detail = current,
                             fallbackCoverUrl = playlist.picUrl,
                             offlineMode = offlineMode
                         )
@@ -233,7 +253,7 @@ fun QQMusicPlaylistDetailScreen(
 
 @Composable
 private fun QQPlaylistHeader(
-    detail: QQPlaylistDetail,
+    detail: QQPlaylistUiState.Ready,
     fallbackCoverUrl: String,
     offlineMode: Boolean
 ) {

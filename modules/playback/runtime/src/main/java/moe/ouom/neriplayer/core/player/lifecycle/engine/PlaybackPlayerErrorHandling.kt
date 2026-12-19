@@ -26,6 +26,8 @@ import moe.ouom.neriplayer.core.player.url.refresh.shouldInvalidateCacheAfterPla
 import moe.ouom.neriplayer.core.player.url.refresh.shouldInvalidateCacheForPlaybackRecovery
 import moe.ouom.neriplayer.core.player.url.refresh.shouldRecoverMissingLocalPlayback
 import moe.ouom.neriplayer.core.player.url.refresh.shouldTreatPlaybackFailureAsTrackEnd
+import moe.ouom.neriplayer.core.player.url.refresh.isInvalidMusicResponse
+import moe.ouom.neriplayer.core.player.url.refresh.shouldReplaceMusicStream
 import moe.ouom.neriplayer.core.player.url.refresh.youtubePlaybackRecoveryStrategyForError
 import moe.ouom.neriplayer.core.player.watchdog.PlaybackRuntimeWatchdog
 import moe.ouom.neriplayer.core.player.watchdog.PlaybackStartupWatchdog
@@ -75,6 +77,7 @@ internal class PlaybackPlayerErrorHandling(
         val currentUrl: String?,
         val isOfflineCache: Boolean,
         val isLocalFileMissingRecovery: Boolean,
+        val replaceMusicStream: Boolean,
         val shouldInvalidateCache: Boolean,
         val shouldResumeAfterRecovery: Boolean
     )
@@ -124,13 +127,15 @@ internal class PlaybackPlayerErrorHandling(
             // 让下一次解析从当前 SAF 快照按文件名重绑定
             currentSong?.let(downloads()::invalidateCompletedAudioReference)
         }
-        val shouldInvalidateCache =
-            shouldInvalidateCacheForPlaybackRecovery(error, isOfflineCache)
+        val replaceMusicStream = shouldReplaceMusicStream(error, currentSong, currentUrl,
+            playbackAttempt.currentCandidate()?.cacheKeyOverride, currentMedia.audioInfo.value?.source)
+        val shouldInvalidateCache = replaceMusicStream || shouldInvalidateCacheForPlaybackRecovery(error, isOfflineCache)
         return PlayerErrorContext(
             currentSong = currentSong,
             currentUrl = currentUrl,
             isOfflineCache = isOfflineCache,
             isLocalFileMissingRecovery = isLocalFileMissingRecovery,
+            replaceMusicStream = replaceMusicStream,
             shouldInvalidateCache = shouldInvalidateCache,
             shouldResumeAfterRecovery = playbackResume.resumeRequested
         )
@@ -153,7 +158,8 @@ internal class PlaybackPlayerErrorHandling(
         error: PlaybackException,
         failure: PlayerErrorContext
     ): Boolean {
-        if (!urlRefresher.tryBeginUrlRefreshAfterPlaybackError(error, failure.currentSong, failure.isOfflineCache)) {
+        if (!urlRefresher.tryBeginUrlRefreshAfterPlaybackError(error, failure.currentSong, failure.isOfflineCache,
+                replaceMusicStream = failure.replaceMusicStream)) {
             return false
         }
         val youtubeRecoveryStrategy = youtubePlaybackRecoveryStrategyForError(
@@ -173,7 +179,7 @@ internal class PlaybackPlayerErrorHandling(
                     failure.currentUrl
                 )
             ) || cacheKeyToInvalidateBeforeResolve != null ||
-            failure.isLocalFileMissingRecovery
+            failure.isLocalFileMissingRecovery || failure.replaceMusicStream
         val resumePositionMs = playbackProgressOwner.pendingSeekPositionOrNull()
             ?: maxOf(
                 engine.player.currentPosition.coerceAtLeast(0L),
@@ -189,7 +195,11 @@ internal class PlaybackPlayerErrorHandling(
             resumedPlaybackCommandSource = playbackAttempt.commandSource,
             youtubeRecoveryStrategy = youtubeRecoveryStrategy,
             cacheKeyToInvalidateBeforeResolve = cacheKeyToInvalidateBeforeResolve,
-            allowLocalSongRecovery = failure.isLocalFileMissingRecovery
+            allowLocalSongRecovery = failure.isLocalFileMissingRecovery,
+            rejectedMusicUrls = if (failure.replaceMusicStream) buildSet {
+                failure.currentUrl?.let(::add)
+                playbackAttempt.candidates.take(playbackAttempt.activeUrlIndex + 1).forEach { add(it.url) }
+            } else emptySet()
         )
         return true
     }
@@ -226,6 +236,7 @@ internal class PlaybackPlayerErrorHandling(
         error: PlaybackException,
         isOfflineCache: Boolean
     ): String = when {
+        error.isInvalidMusicResponse() -> events.getLocalizedString(CoreCommonR.string.player_invalid_music_response)
         isOfflineCache -> {
             NPLogger.w(
                 "NERI-Player",

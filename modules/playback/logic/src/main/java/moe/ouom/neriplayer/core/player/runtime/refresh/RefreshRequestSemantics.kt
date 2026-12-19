@@ -14,7 +14,8 @@ data class RefreshRequestSemantics(
     val resumedPlaybackCommandSource: PlaybackCommandSource?,
     val youtubeRecoveryStrategy: YouTubePlaybackRecoveryStrategy? = null,
     val cacheKeyToInvalidateBeforeResolve: String? = null,
-    val failedNeteaseAutoBiliCandidateId: String? = null
+    val failedNeteaseAutoBiliCandidateId: String? = null,
+    val rejectedMusicUrls: Set<String> = emptySet()
 )
 
 data class YouTubePlaybackRecoveryStrategy(

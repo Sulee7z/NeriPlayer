@@ -10,7 +10,8 @@ data class PlaylistSummary(
     val picUrl: String,
     val playCount: Long,
     val trackCount: Int,
-    val source: String = "netease"
+    val source: String = "netease",
+    val partnerAccount: String? = null
 ) : Parcelable
 
 @Parcelize

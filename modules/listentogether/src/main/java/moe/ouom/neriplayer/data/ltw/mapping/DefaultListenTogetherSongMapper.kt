@@ -10,6 +10,9 @@ import moe.ouom.neriplayer.data.ltw.playback.isListenTogetherPlaybackModeQueueUp
 import moe.ouom.neriplayer.data.ltw.playback.isListenTogetherQueueUpdateCause
 import moe.ouom.neriplayer.data.ltw.session.state.normalized
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.data.model.music.PartnerMusicPlatform
+import moe.ouom.neriplayer.data.model.music.partnerPlatform
+import moe.ouom.neriplayer.data.model.music.partnerAudioId
 import moe.ouom.neriplayer.data.model.SongSourceTags
 import moe.ouom.neriplayer.data.model.ltw.room.ListenTogetherRoomSettings
 import moe.ouom.neriplayer.data.model.ltw.room.ListenTogetherRoomState
@@ -30,10 +33,7 @@ class DefaultListenTogetherSongMapper(
             isLocalSong(this) -> ListenTogetherChannels.LOCAL
             !extractYouTubeMusicVideoId(mediaUri).isNullOrBlank() -> ListenTogetherChannels.YOUTUBE_MUSIC
             album.startsWith(SongSourceTags.BILIBILI) -> ListenTogetherChannels.BILIBILI
-            album.startsWith("QQMusic", ignoreCase = true) -> ListenTogetherChannels.QQ_MUSIC
-            album.startsWith("Kugou", ignoreCase = true) -> ListenTogetherChannels.KUGOU
-            album.startsWith("Kuwo", ignoreCase = true) -> ListenTogetherChannels.KUWO
-            else -> ListenTogetherChannels.NETEASE
+            else -> partnerPlatform()?.channel ?: ListenTogetherChannels.NETEASE
         }
     }
 
@@ -42,10 +42,11 @@ class DefaultListenTogetherSongMapper(
         "bilibili" -> ListenTogetherChannels.BILIBILI
         "local" -> ListenTogetherChannels.LOCAL
         "youtube_music", "youtubemusic", "youtube", "ytmusic" -> ListenTogetherChannels.YOUTUBE_MUSIC
-        else -> explicit
+        else -> PartnerMusicPlatform.channel(explicit)?.channel ?: explicit
     }
 
     override fun SongItem.resolvedAudioId(): String? {
+        if (partnerPlatform() != null) return partnerAudioId()
         val explicit = audioId.nonBlankOrNull()
         if (explicit != null) return explicit
         return when (resolvedChannelId()) {
@@ -81,8 +82,7 @@ class DefaultListenTogetherSongMapper(
         channelId == ListenTogetherChannels.YOUTUBE_MUSIC -> toYouTubeSong()
         channelId == ListenTogetherChannels.BILIBILI -> toBilibiliSong()
         channelId == ListenTogetherChannels.LOCAL -> toLocalSong(localAlbumIdentity)
-        channelId == ListenTogetherChannels.QQ_MUSIC || channelId == ListenTogetherChannels.KUGOU ||
-            channelId == ListenTogetherChannels.KUWO -> toRemoteSong(channel = channelId)
+        PartnerMusicPlatform.channel(channelId) != null -> toRemoteSong(channel = canonicalChannelId(channelId))
         else -> toNeteaseSong()
     }
 

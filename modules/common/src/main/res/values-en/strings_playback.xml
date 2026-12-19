@@ -109,6 +109,7 @@
 
     <!-- Playback Effects -->
     <string name="player_playback_invalid_url">Playback URL is invalid. Please sign in again or switch audio quality and retry.</string>
+    <string name="player_invalid_music_response">Unable to read the audio. Try another source or quality.</string>
     <string name="player_playback_network_error">Network connection failed. Check your connection and try again.</string>
     <string name="player_playback_waiting_for_network">Network lost. Paused here and will resume automatically when the connection returns.</string>
     <string name="player_playback_failed_with_code">Playback failed: %1$s</string>

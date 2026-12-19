@@ -18,6 +18,16 @@ import moe.ouom.neriplayer.core.download.WorkingResumeFingerprint
 import moe.ouom.neriplayer.core.download.storage.operation.lifecycle.readWorkingResumeFingerprint
 
 class AudioDownloadTransferPolicyTest {
+    @Test fun `partner URL replacement is limited to rejected resources and invalid audio`() {
+        for (status in listOf(401, 403, 404, 410, 502)) {
+            assertTrue(AudioDownloadTransferPolicy.shouldReplacePartnerDownloadUrl(IOException("HTTP $status")))
+        }
+        assertTrue(AudioDownloadTransferPolicy.shouldReplacePartnerDownloadUrl(DownloadIntegrityException("EMPTY", "empty")))
+        assertFalse(AudioDownloadTransferPolicy.shouldReplacePartnerDownloadUrl(IOException("HTTP 429")))
+        assertFalse(AudioDownloadTransferPolicy.shouldReplacePartnerDownloadUrl(IOException("No space left")))
+        assertFalse(AudioDownloadTransferPolicy.shouldReplacePartnerDownloadUrl(java.util.concurrent.CancellationException("HTTP 403")))
+    }
+
     @Test
     fun `matching strong etags never authorize joining different resources`() {
         val original = WorkingResumeFingerprint(

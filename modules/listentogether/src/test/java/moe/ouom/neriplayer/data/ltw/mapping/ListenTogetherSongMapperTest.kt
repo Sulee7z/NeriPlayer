@@ -11,6 +11,18 @@ import org.junit.Test
 import org.mockito.Mockito.*
 
 class ListenTogetherSongMapperTest {
+    @Test fun `LX aliases use native channels and retain secondary track ids`() = with(TestSongMapper) {
+        for ((alias, channel) in listOf("kg" to "kugou", "KW" to "kuwo", "tx" to "qq", "QQMusic" to "qq")) {
+            val song = testSong(channel = alias).copy(audioId = "42", subAudioId = "secondary")
+            val track = requireNotNull(song.toListenTogetherTrackOrNull())
+            assertEquals(channel, song.playbackSourceKey())
+            assertEquals(channel, track.channelId)
+            assertEquals("secondary", track.toSongItem().subAudioId)
+            assertEquals("42", song.copy(audioId = null, sourceStableKey = "$channel:42").resolvedAudioId())
+        }
+        assertEquals("42", testSong(channel = "kw").copy(audioId = "MUSIC_42").resolvedAudioId())
+    }
+
     @Test
     fun `persisted youtube aliases resolve the canonical channel and video address`() = with(TestSongMapper) {
         for (alias in listOf("youtube_music", "youtubemusic", "youtube", "ytmusic", " YouTubeMusic ")) {

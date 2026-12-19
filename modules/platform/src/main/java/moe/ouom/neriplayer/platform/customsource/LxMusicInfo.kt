@@ -1,6 +1,7 @@
 package moe.ouom.neriplayer.platform.customsource
 
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.data.model.music.partnerPlatform
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,14 +15,18 @@ internal fun buildLxMusicInfo(
     val qualities = match?.qualityTypes?.takeIf { it.isNotEmpty() }
         ?: listOf("128k", "320k", "flac", "flac24bit").associateWith { emptyMap() }
     val seconds = song.durationMs.coerceAtLeast(0) / 1000
+    val original = song.partnerPlatform()
+    val samePlatform = original?.lxKey == platform
+    val secondaryId = song.subAudioId?.trim()?.takeIf { samePlatform && it.isNotEmpty() && it != "null" }
+    val songMid = match?.songmid ?: (if (platform == "kg") secondaryId else null) ?: nativeId
     return JSONObject().apply {
-        put("songmid", match?.songmid ?: nativeId)
-        put("id", match?.songmid ?: nativeId)
+        put("songmid", songMid)
+        put("id", songMid)
         put("source", platform)
         put("name", song.name)
         put("singer", song.artist)
-        put("albumName", song.album)
-        put("albumId", if (platform == "wy") song.albumId.toString() else "")
+        put("albumName", original?.let { song.album.removePrefix(it.albumPrefix) } ?: song.album)
+        put("albumId", if ((platform == "wy" && original == null) || (samePlatform && song.albumId > 0)) song.albumId.toString() else "")
         put("interval", if (seconds > 0) "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}" else "")
         put("img", song.coverUrl.orEmpty())
         put("typeUrl", JSONObject())
@@ -34,12 +39,13 @@ internal fun buildLxMusicInfo(
         when (platform) {
             "kg" -> put("hash", nativeId)
             "tx" -> {
-                put("strMediaMid", nativeId)
+                put("strMediaMid", secondaryId ?: nativeId)
                 put("albumMid", "")
                 put("songId", "")
             }
             "mg" -> put("copyrightId", nativeId)
         }
         match?.extra?.forEach { (key, value) -> if (value.isNotBlank()) put(key, value) }
+        if (platform == "tx" && secondaryId != null) put("strMediaMid", secondaryId)
     }
 }

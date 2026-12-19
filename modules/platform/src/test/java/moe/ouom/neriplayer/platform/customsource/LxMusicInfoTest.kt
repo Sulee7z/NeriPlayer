@@ -70,4 +70,28 @@ class LxMusicInfoTest {
         assertEquals("", info.getString("albumId"))
         assertEquals("copyright", buildLxMusicInfo(song, "mg", "copyright").getString("copyrightId"))
     }
+
+    @Test fun `secondary platform ids are not copied to a different provider`() {
+        val kg = song.copy(channelId = "kg", audioId = "file-hash", subAudioId = "777", album = "KugouAlbum")
+        val info = buildLxMusicInfo(kg, "kg", "file-hash")
+        assertEquals("777", info.getString("songmid"))
+        assertEquals("file-hash", info.getString("hash"))
+        assertEquals("999", info.getString("albumId"))
+        assertEquals("Album", info.getString("albumName"))
+        assertEquals("qq-mid", buildLxMusicInfo(kg, "tx", "qq-mid").getString("strMediaMid"))
+        val wy = buildLxMusicInfo(kg, "wy", "123", PlatformMatch("123"))
+        assertEquals("123", wy.getString("songmid"))
+        assertEquals("", wy.getString("albumId"))
+        assertFalse(wy.has("hash"))
+        val qq = song.copy(channelId = "qq", subAudioId = "media-mid")
+        assertEquals("media-mid", buildLxMusicInfo(qq, "tx", "qq-mid").getString("strMediaMid"))
+    }
+
+    @Test fun `matching splits artist separators before normalization and rejects different recordings`() {
+        fun score(artist: String, duration: Long) = PlatformSongMatcher.scoreMatch(
+            "Title", "A, B", "<em>Title</em>", artist, 294000L, duration)
+        assertTrue(score("B", 295000L) > 0.55)
+        assertEquals(0.0, score("AB", 294000L), 0.0)
+        assertEquals(0.0, score("A", 240000L), 0.0)
+    }
 }

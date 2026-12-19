@@ -47,7 +47,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
+import moe.ouom.neriplayer.platform.stream.PlatformMediaCache
+import org.json.JSONArray
 import kotlin.random.Random
 
 private const val TAG = "QQMusicApi"
@@ -58,9 +59,6 @@ private const val QQ_LIKE_COVER = "https://y.gtimg.cn/mediastyle/y/img/cover_lov
 private const val QQ_USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 
-/** 播放地址缓存时长: vkey 带过期时间, 短 TTL 即可 */
-private const val PLAY_URL_CACHE_TTL_MS = 10 * 60 * 1000L
-
 /** 歌单摘要 */
 @Serializable
 data class QQPlaylistSummary(
@@ -69,7 +67,8 @@ data class QQPlaylistSummary(
     @SerialName("pic_url") val picUrl: String? = null,
     @SerialName("listen_num") val listenCount: Long = 0L,
     @SerialName("song_count") val songCount: Int = 0,
-    @SerialName("creator") val creator: String? = null
+    @SerialName("creator") val creator: String? = null,
+    val ownedDirectory: Long? = null
 )
 
 /** 歌单/专辑内的一首歌 */
@@ -80,7 +79,8 @@ data class QQPlaylistSong(
     @SerialName("singer") val singer: List<QQSongArtist> = emptyList(),
     @SerialName("albumname") val albumName: String? = null,
     @SerialName("albummid") val albumMid: String? = null,
-    @SerialName("interval") val interval: Long = 0L
+    @SerialName("interval") val interval: Long = 0L,
+    val mediaMid: String? = null
 )
 
 @Serializable
@@ -119,16 +119,14 @@ class QQMusicApi(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private data class CachedPlayUrl(val url: String, val ts: Long)
-    private val playUrlCache = ConcurrentHashMap<String, CachedPlayUrl>()
+    private val playUrlCache = PlatformMediaCache()
 
     /** 当前是否持有可用的 QQ 登录态 (uin + 票据) */
     fun hasLogin(): Boolean {
         return moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasQq(cookieProvider())
     }
 
-    private fun buildCookieHeader(): String {
-        val cookies = cookieProvider()
+    private fun buildCookieHeader(cookies: Map<String, String>): String {
         if (cookies.isEmpty()) return ""
         return cookies.entries.joinToString("; ") { (key, value) -> "$key=$value" }
     }
@@ -179,27 +177,25 @@ class QQMusicApi(
                         .header("User-Agent", QQ_USER_AGENT)
                         .build()
                     val responseJson = execute(request)
-                    NPLogger.d(TAG, "我的歌单(created, sin=$offset): ${responseJson.take(400)}")
                     val root = JSONObject(responseJson)
                     if (root.optInt("code") != 0) {
                         rejectedCode = root.optInt("code")
                         NPLogger.w(TAG, "我的歌单(created)被拒: code=${root.optInt("code")} subcode=${root.optInt("subcode")}")
                         break
                     }
-                    val list = root.optJSONObject("data")
-                        ?.optJSONArray("disslist")
-                        ?: break
+                    val data = root.optJSONObject("data") ?: break
+                    val list = data.optJSONArray("disslist") ?: data.optJSONArray("list") ?: break
                     var addedInPage = 0
                     for (i in 0 until list.length()) {
                         val item = list.optJSONObject(i) ?: continue
-                        if (item.optInt("dir_show") == 0 && item.optLong("tid") == 0L) continue
-                        val id = item.optString("tid").ifBlank { item.optString("dissid") }.toLongOrNull() ?: continue
+                        val id = item.optLong("tid").takeIf { it > 0 } ?: item.optLong("dissid").takeIf { it > 0 } ?: continue
                         val title = item.optString("diss_name")
                             .takeIf { it.isNotBlank() }
                             ?: item.optString("dissname").takeIf { it.isNotBlank() }
+                            ?: item.optString("title").takeIf { it.isNotBlank() }
                             ?: continue
                         if (!seen.add(id)) continue
-                        val isLikeFolder = title == "我喜欢" && item.optInt("dir_show") == 0
+                        val isLikeFolder = title == "我喜欢" || title == "我喜欢的音乐"
                         val rawPic = item.optString("diss_cover")
                             .ifBlank { item.optString("logo") }
                             .ifBlank { item.optString("imgurl") }
@@ -211,14 +207,18 @@ class QQMusicApi(
                                     .takeIf { it.isNotBlank() }
                                     ?.let { if (it.startsWith("http://")) "https://" + it.removePrefix("http://") else it },
                                 listenCount = item.optLong("listen_num"),
-                                songCount = item.optInt("song_count")
+                                songCount = item.optInt("song_count", item.optInt("song_cnt")),
+                                ownedDirectory = item.optLong("dirid", item.optLong("dirId")).takeIf {
+                                    it > 0 && it !in 201L..209L && !isLikeFolder && title != "QZone背景音乐" &&
+                                        title != "本地上传" && item.optInt("dir_show", 1) == 1
+                                }
                             )
                         )
                         addedInPage += 1
                     }
                     NPLogger.d(TAG, "我的歌单(created, sin=$offset): +$addedInPage (total=${out.size})")
-                    if (addedInPage < num) break
-                    offset += num
+                    if (list.length() < num || (page > 0 && addedInPage == 0)) break
+                    offset += list.length()
                     page += 1
                 }
             }
@@ -243,7 +243,6 @@ class QQMusicApi(
                         .header("User-Agent", QQ_USER_AGENT)
                         .build()
                     val responseJson = execute(request)
-                    NPLogger.d(TAG, "我的歌单(favorite, sin=$offset): ${responseJson.take(400)}")
                     val root = JSONObject(responseJson)
                     if (root.optInt("code") != 0) {
                         rejectedCode = root.optInt("code")
@@ -256,7 +255,7 @@ class QQMusicApi(
                     var addedInPage = 0
                     for (i in 0 until list.length()) {
                         val item = list.optJSONObject(i) ?: continue
-                        if (item.optInt("dir_show") == 0) continue
+                        if (item.optInt("dir_show", 1) == 0) continue
                         val id = item.optString("dissid").ifBlank { item.optString("tid") }.toLongOrNull() ?: continue
                         val title = item.optString("dissname")
                             .takeIf { it.isNotBlank() }
@@ -279,8 +278,8 @@ class QQMusicApi(
                         addedInPage += 1
                     }
                     NPLogger.d(TAG, "我的歌单(favorite, sin=$offset): +$addedInPage (total=${out.size})")
-                    if (addedInPage < num) break
-                    offset += num
+                    if (list.length() < num || (page > 0 && addedInPage == 0)) break
+                    offset += list.length()
                     page += 1
                 }
             }
@@ -526,34 +525,28 @@ class QQMusicApi(
      * 对齐 listen1_desktop 的实现: 使用 POST musicu.fcg, 请求体含 req_1/comm/loginUin
      * 与 filename 字段; 匿名/无 VIP 时接口对绝大多数歌曲返回空 purl(此时返回 null)。
      */
-    suspend fun resolveSongPlayUrl(songMid: String, forceRefresh: Boolean = false): String? {
-        if (songMid.isBlank()) return null
-        val auth = cookieProvider()
-        val authKey = listOf("uin", "qm_keyst", "qqmusic_key", "wxrefresh_token").joinToString("|") { auth[it].orEmpty() }
-        val cacheKey = "$songMid:$authKey"
-        if (forceRefresh) playUrlCache.remove(cacheKey)
-        val now = System.currentTimeMillis()
-        playUrlCache[cacheKey]?.let { entry ->
-            if (now - entry.ts < PLAY_URL_CACHE_TTL_MS) return entry.url
-            playUrlCache.remove(cacheKey)
-        }
-        val url = withContext(Dispatchers.IO) {
+    suspend fun resolveSongPlayUrl(songMid: String, forceRefresh: Boolean = false): String? =
+        resolveSongPlayUrls(songMid, null, forceRefresh).firstOrNull()
+
+    suspend fun resolveSongPlayUrls(songMid: String, mediaMid: String?, forceRefresh: Boolean): List<String> {
+        if (songMid.isBlank()) return emptyList()
+        val media = mediaMid?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+        return playUrlCache.get("$songMid:${media.orEmpty()}", forceRefresh, cookieProvider) { cookies ->
             try {
-                val cookies = cookieProvider()
                 val uin = cookies["uin"]?.trim()?.trimStart('o').orEmpty()
                 val guid = Random.nextLong(100_000_000, 9_999_999_999).toString()
-                // listen1: 单曲时 filename = "C400<songmid><songmid>.m4a"
-                val filename = "C400$songMid$songMid.m4a"
+                val filenames = if (media != null) listOf("C400$media.m4a", "C400$media$media.m4a")
+                    else listOf("C400$songMid$songMid.m4a", "C400$songMid.m4a")
                 val reqData = JSONObject().apply {
                     put(
                         "req_1", JSONObject()
                             .put("module", "vkey.GetVkeyServer")
                             .put("method", "CgiGetVkey")
                             .put("param", JSONObject().apply {
-                                put("filename", JSONArrayOf(filename))
+                                put("filename", JSONArray(filenames))
                                 put("guid", guid)
-                                put("songmid", JSONArrayOf(songMid))
-                                put("songtype", JSONArrayOf(0))
+                                put("songmid", JSONArray(filenames.map { songMid }))
+                                put("songtype", JSONArray(filenames.map { 0 }))
                                 put("uin", uin)
                                 put("loginflag", if (uin.isNotBlank()) 1 else 0)
                                 put("platform", "20")
@@ -577,38 +570,17 @@ class QQMusicApi(
                     .header("Referer", QQ_REFERER_PORTAL)
                     .header("User-Agent", QQ_USER_AGENT)
                     .post(reqData.toString().toRequestBody("application/json".toMediaTypeOrNull()))
-                buildCookieHeader().takeIf { it.isNotBlank() }?.let { cookieHeader ->
-                    requestBuilder.header("Cookie", cookieHeader)
-                }
-                val responseJson = execute(requestBuilder.build())
-                val root = JSONObject(responseJson)
-                val data = root.optJSONObject("req_1")
-                    ?.optJSONObject("data")
-                    ?: return@withContext null
-                val info = data.optJSONArray("midurlinfo")
-                    ?.optJSONObject(0)
-                    ?: return@withContext null
-                val purl = info.optString("purl").takeIf { it.isNotBlank() }
-                    ?: return@withContext null
-                val sip = data.optJSONArray("sip")?.optString(0)
-                    ?: return@withContext null
-                if (!sip.startsWith("http")) return@withContext null
-                sip.trimEnd('/') + "/" + purl
+                parseQqMediaUrls(JSONObject(execute(requestBuilder.build(), cookies)), songMid)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                NPLogger.d(TAG, "播放地址解析失败($songMid): ${e.message}")
-                null
+                NPLogger.d(TAG, "QQ 播放地址解析失败: ${e.javaClass.simpleName}")
+                emptyList()
             }
         }
-        if (url != null) {
-            if (playUrlCache.size >= 256) playUrlCache.clear()
-            playUrlCache[cacheKey] = CachedPlayUrl(url, System.currentTimeMillis())
-        }
-        return url
     }
 
-    private fun parseSong(obj: JSONObject): QQPlaylistSong {
+    internal fun parseSong(obj: JSONObject): QQPlaylistSong {
         val singerArr = obj.optJSONArray("singer")
         val singers = ArrayList<QQSongArtist>()
         if (singerArr != null) {
@@ -638,15 +610,15 @@ class QQMusicApi(
             songMid = obj.optString("songmid")
                 .ifBlank { obj.optString("mid") },
             songName = obj.optString("songname")
-                .ifBlank { obj.optString("name") },
+                .ifBlank { obj.optString("name") }.ifBlank { obj.optString("title") },
             singer = singers,
             albumName = albumName.takeIf { it.isNotBlank() },
             albumMid = albumMid.takeIf { it.isNotBlank() },
-            interval = durationMs / 1000L
+            interval = durationMs / 1000L,
+            mediaMid = (obj.optJSONObject("file")?.opt("media_mid") as? String)?.takeIf(String::isNotBlank)
+                ?: (obj.opt("strMediaMid") as? String)
         )
     }
-
-    private fun JSONArrayOf(value: Any): org.json.JSONArray = org.json.JSONArray().put(value)
 
     @Throws(IOException::class)
     private suspend fun execute(url: String): String {
@@ -658,9 +630,9 @@ class QQMusicApi(
     }
 
     @Throws(IOException::class)
-    private suspend fun execute(request: Request): String {
+    private suspend fun execute(request: Request, cookies: Map<String, String> = cookieProvider()): String {
         val requestBuilder = request.newBuilder()
-        buildCookieHeader().takeIf { it.isNotBlank() }?.let { cookieHeader ->
+        buildCookieHeader(cookies).takeIf { it.isNotBlank() }?.let { cookieHeader ->
             requestBuilder.header("Cookie", cookieHeader)
         }
         return client.newCall(requestBuilder.build()).awaitResponse { response ->
@@ -702,6 +674,7 @@ fun QQPlaylistSong.toSongItem(albumTag: String = QQMusicSongBuilder.QQ_SOURCE_TA
         durationMs = interval * 1000L,
         coverUrl = albumMid?.let { "https://y.qq.com/music/photo_new/T002R800x800M000$it.jpg" },
         audioId = mid.takeIf { it.isNotBlank() },
+        subAudioId = mediaMid?.takeIf(String::isNotBlank),
         channelId = "qq",
         sourceStableKey = mid.takeIf { it.isNotBlank() }?.let { "qq:$it" }
     )

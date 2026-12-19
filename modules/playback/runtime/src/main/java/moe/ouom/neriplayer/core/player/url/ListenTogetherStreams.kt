@@ -20,6 +20,7 @@ import moe.ouom.neriplayer.data.ltw.mapping.trustedListenTogetherStreamUrls
 import moe.ouom.neriplayer.data.ltw.playback.currentTrack
 import moe.ouom.neriplayer.data.ltw.validation.format
 import moe.ouom.neriplayer.data.model.SongItem
+import moe.ouom.neriplayer.data.model.music.partnerPlatform
 import moe.ouom.neriplayer.data.model.ltw.room.ListenTogetherRoomStatuses
 import moe.ouom.neriplayer.data.model.ltw.track.ListenTogetherChannels
 import moe.ouom.neriplayer.data.model.playback.PlaybackAudioInfo
@@ -539,6 +540,18 @@ internal class ListenTogetherStreams(
 
     internal fun listenTogetherFallbackResult(song: SongItem): SongUrlResult.Success? {
         if (song.isServerSong()) return null
+        if (song.partnerPlatform() != null) {
+            val urls = listenTogetherFallbackStreamUrls(song)
+            val first = urls.firstOrNull() ?: return null
+            val key = song.stableKey()
+            return SongUrlResult.Success(
+                url = first,
+                cacheKeyOverride = listenTogetherStreamCacheKey(key, first),
+                fallbackCandidates = urls.drop(1).map { url ->
+                    PlaybackUrlCandidate(url, cacheKeyOverride = listenTogetherStreamCacheKey(key, url))
+                }
+            )
+        }
         val source = listenTogetherPlaybackSource(song)
         val preferredQualityKey = when (source) {
             PlaybackAudioSource.NETEASE -> trafficAwarePlaybackQuality.effectiveNeteaseQuality()
@@ -575,6 +588,7 @@ internal class ListenTogetherStreams(
     }
 
     internal fun listenTogetherPreferredQualityKey(song: SongItem): String? {
+        if (song.partnerPlatform() != null) return null
         return when (listenTogetherPlaybackSource(song)) {
             PlaybackAudioSource.NETEASE -> trafficAwarePlaybackQuality.effectiveNeteaseQuality()
             PlaybackAudioSource.BILIBILI -> trafficAwarePlaybackQuality.effectiveBiliQuality()

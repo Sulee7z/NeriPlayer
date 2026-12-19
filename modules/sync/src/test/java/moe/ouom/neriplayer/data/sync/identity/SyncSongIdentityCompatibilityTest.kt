@@ -28,6 +28,10 @@ class SyncSongIdentityCompatibilityTest {
 
     @Test
     fun `explicit aliases and legacy source hints retain their identity`() {
+        for ((alias, canonical) in listOf("tx" to "qq", "qqmusic" to "qq", "KG" to "kugou", "kw" to "kuwo")) {
+            val track = SyncSong(id = 99, channelId = alias, audioId = "42")
+            assertEquals(track.copy(channelId = canonical).identity(), track.identity())
+        }
         for (alias in listOf("youtube", "ytmusic", "youtubemusic", "youtube_music")) {
             assertEquals("youtube_music", normalizedChannelId(" $alias ", "", null, false))
         }

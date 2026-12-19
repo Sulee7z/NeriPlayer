@@ -23,6 +23,13 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackUrlRefreshStateTest {
+    @Test fun `repeated malformed music is refreshed once until the playback request changes`() = runTest {
+        val state = PlaybackUrlRefreshState(COOLDOWN_MS) { this }
+        assertTrue(state.tryClaimMusicErrorRefresh(1))
+        assertFalse(state.tryClaimMusicErrorRefresh(1))
+        assertTrue(state.tryClaimBiliHttpErrorRefresh(1))
+        assertTrue(state.tryClaimMusicErrorRefresh(2))
+    }
 
     @Test
     fun `cooldown throttles the same key only inside the window and without an in flight refresh`() = runTest {

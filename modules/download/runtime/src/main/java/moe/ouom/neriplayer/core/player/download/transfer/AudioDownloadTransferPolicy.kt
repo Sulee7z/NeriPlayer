@@ -509,6 +509,13 @@ internal object AudioDownloadTransferPolicy {
         }
     }
 
+    internal fun shouldReplacePartnerDownloadUrl(error: Throwable): Boolean {
+        if (error is java.util.concurrent.CancellationException) return false
+        if (error is DownloadIntegrityException) return true
+        val status = (error as? ChunkRequestIOException)?.responseCode ?: parseHttpStatusCode(error)
+        return status == 401 || status == 403 || status == 404 || status == 410 || status in 500..599
+    }
+
     internal fun shouldRetryDownloadFailureForSource(
         error: Throwable,
         isYouTubeMusic: Boolean

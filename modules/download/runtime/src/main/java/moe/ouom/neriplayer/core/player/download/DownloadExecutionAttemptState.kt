@@ -17,5 +17,8 @@ internal class DownloadExecutionAttemptState(
     var avoidYouTubeDirectSource: Boolean = false,
     /** 本次正在传输的 YouTube 来源, 403 时据此告诉解析端是哪条流被拒 */
     var activeYouTubeSourceUrl: String? = null,
-    var youTubeSourceRejectedBefore: Boolean = false
+    var youTubeSourceRejectedBefore: Boolean = false,
+    /** Per operation only. Do not persist signed CDN links. */
+    var activePartnerUrl: String? = null,
+    val rejectedPartnerUrls: MutableSet<String> = mutableSetOf()
 )

@@ -7,6 +7,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ListenTogetherStreamUrlPolicyTest {
+    @Test fun `partner links require a matching HTTPS media host without account data`() {
+        for ((channel, host) in listOf("qq" to "isure.stream.qqmusic.qq.com", "kg" to "sharefs.kugou.com",
+            "kugou" to "sharefs.tx.kugou.com", "kw" to "kw-bj.kuwo.cn")) {
+            val valid = "https://$host/track.mp3"
+            assertEquals(valid, trustedListenTogetherStreamUrl(channel, valid))
+            for (url in listOf("http://$host/track.mp3", "https://$host.evil.test/track.mp3", "https://$host:444/track.mp3",
+                "https://user:pass@$host/track.mp3", "$valid?Vkey=fixture", "https://script.example/track.mp3")) {
+                assertNull(trustedListenTogetherStreamUrl(channel, url))
+            }
+        }
+        assertNull(trustedListenTogetherStreamUrl("kugou", "https://kw-bj.kuwo.cn/track.mp3"))
+    }
+
     @Test
     fun `trusted domains accept subdomains but reject suffix impersonation and other platforms`() {
         val domains = mapOf(

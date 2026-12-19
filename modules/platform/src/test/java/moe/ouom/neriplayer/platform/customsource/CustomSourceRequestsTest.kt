@@ -12,6 +12,23 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CustomSourceRequestsTest {
+    @Test fun `fallback skips the original platform and only searches enabled capabilities`() {
+        val active = CustomAudioSource("source", "Demo", "1", "", "", "cs_demo.js",
+            mapOf("kg" to listOf("128k"), "tx" to listOf("flac"), "wy" to listOf("320k")), enabled = true)
+        val disabled = active.copy(enabled = false, supportedSources = mapOf("kw" to listOf("128k")))
+        assertEquals(listOf("tx", "wy"), alternateLxPlatforms("kg", listOf(active, disabled), true))
+        assertEquals(listOf("kg"), alternateLxPlatforms("tx", listOf(active), false))
+        assertEquals(listOf("kg", "tx"), alternateLxPlatforms("wy", listOf(active), true))
+    }
+
+    @Test fun `a failed catalog lookup cannot discard other platform matches`() = runTest {
+        val matches = searchCustomSourcePlatforms(listOf("wy", "tx"), 500) {
+            if (it == "wy") throw java.io.IOException("unavailable")
+            PlatformMatch("tx-mid")
+        }
+        assertEquals(listOf(null, "tx-mid"), matches.map { it.second?.songmid })
+    }
+
     @Test fun `a timed out platform preserves successful matches in LX candidate order`() = runTest {
         val result = searchCustomSourcePlatforms(listOf("kw", "kg", "tx"), 100) { platform ->
             if (platform == "kg") awaitCancellation() else PlatformMatch("$platform-id")
