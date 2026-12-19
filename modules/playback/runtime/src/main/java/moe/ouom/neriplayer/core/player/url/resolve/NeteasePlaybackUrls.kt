@@ -84,81 +84,9 @@ internal class NeteasePlaybackUrls(
                 // LX tries the selected script's other declared platforms before abandoning it.
                 otherPlatforms()?.let { return@withContext it }
             }
-            val qualityCandidates = buildNeteaseQualityCandidates(effectiveQuality)
-            var previewFallback: SongUrlResult.Success? = null
-            var lastFailureReason: NeteasePlaybackResponseParser.FailureReason? = null
-            var requiresLogin = false
-
-            for ((index, quality) in qualityCandidates.withIndex()) {
-                val startedAtMs = SystemClock.elapsedRealtime()
-                val resp = neteaseClient().getSongDownloadUrl(
-                    song.id,
-                    level = quality
-                )
-                val parsed = NeteasePlaybackResponseParser.parsePlayback(resp, song.durationMs)
-                NPLogger.d(
-                    "NERI-PlayerManager",
-                    "${sanitizeNeteasePlaybackLogSummary(song.id, quality, parsed)}, elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs}"
-                )
-
-                when (parsed) {
-                    is NeteasePlaybackResponseParser.PlaybackResult.RequiresLogin -> {
-                        requiresLogin = true
-                        if (shouldRetryNeteaseWithLowerQualityAfterLogin(
-                                qualityIndex = index,
-                                lastQualityIndex = qualityCandidates.lastIndex
-                            )
-                        ) {
-                            NPLogger.w(
-                                "NERI-PlayerManager",
-                                "当前音质需要登录，继续尝试更低音质: id=${song.id}, level=$quality"
-                            )
-                            continue
-                        }
-                        break
-                    }
-
-                    is NeteasePlaybackResponseParser.PlaybackResult.Success -> {
-                        val success = buildNeteaseResolutionSuccess(song, parsed, quality)
-                        if (success.url in rejectedUrls || parsed.url in rejectedUrls) {
-                            lastFailureReason = NeteasePlaybackResponseParser.FailureReason.NO_PLAY_URL
-                            continue
-                        }
-                        if (parsed.notice != NeteasePlaybackResponseParser.Notice.PREVIEW_CLIP) {
-                            if (quality != effectiveQuality) {
-                                NPLogger.w(
-                                    "NERI-PlayerManager",
-                                    "当前音质不可用，已自动降级: id=${song.id}, preferred=$effectiveQuality, resolved=$quality"
-                                )
-                            }
-                            return@withContext success
-                        }
-
-                        previewFallback = success
-                        if (index < qualityCandidates.lastIndex) {
-                            NPLogger.w(
-                                "NERI-PlayerManager",
-                                "当前音质仅返回试听片段，继续尝试更低音质: id=${song.id}, level=$quality"
-                            )
-                            continue
-                        }
-                    }
-
-                    is NeteasePlaybackResponseParser.PlaybackResult.Failure -> {
-                        lastFailureReason = parsed.reason
-                        if (index < qualityCandidates.lastIndex &&
-                            shouldRetryNeteaseWithLowerQuality(parsed.reason)
-                        ) {
-                            NPLogger.w(
-                                "NERI-PlayerManager",
-                                "当前音质不可播放，继续尝试更低音质: id=${song.id}, level=$quality, reason=${parsed.reason}"
-                            )
-                            continue
-                        }
-                        break
-                    }
-                }
-            }
+            val (full, previewFallback, lastFailureReason, requiresLogin) =
+                resolveOfficialQualities(song, effectiveQuality, rejectedUrls)
+            if (full != null) return@withContext full
 
             if (!customFirst) {
                 custom()?.let { return@withContext it }
@@ -208,6 +136,51 @@ internal class NeteasePlaybackUrls(
             }
             SongUrlResult.Failure
         }
+    }
+
+    private data class OfficialResolution(
+        val full: SongUrlResult.Success? = null,
+        val preview: SongUrlResult.Success? = null,
+        val failure: NeteasePlaybackResponseParser.FailureReason? = null,
+        val requiresLogin: Boolean = false
+    )
+
+    private suspend fun resolveOfficialQualities(
+        song: SongItem, effectiveQuality: String, rejectedUrls: Set<String>
+    ): OfficialResolution {
+        val candidates = buildNeteaseQualityCandidates(effectiveQuality)
+        var result = OfficialResolution()
+        for ((index, quality) in candidates.withIndex()) {
+            val startedAtMs = SystemClock.elapsedRealtime()
+            val response = neteaseClient().getSongDownloadUrl(song.id, level = quality)
+            val parsed = NeteasePlaybackResponseParser.parsePlayback(response, song.durationMs)
+            NPLogger.d("NERI-PlayerManager",
+                "${sanitizeNeteasePlaybackLogSummary(song.id, quality, parsed)}, elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs}")
+            when (parsed) {
+                is NeteasePlaybackResponseParser.PlaybackResult.RequiresLogin -> {
+                    result = result.copy(requiresLogin = true)
+                    if (!shouldRetryNeteaseWithLowerQualityAfterLogin(index, candidates.lastIndex)) break
+                }
+                is NeteasePlaybackResponseParser.PlaybackResult.Success -> {
+                    val success = buildNeteaseResolutionSuccess(song, parsed, quality)
+                    if (success.url in rejectedUrls || parsed.url in rejectedUrls) {
+                        result = result.copy(failure = NeteasePlaybackResponseParser.FailureReason.NO_PLAY_URL)
+                        continue
+                    }
+                    if (parsed.notice != NeteasePlaybackResponseParser.Notice.PREVIEW_CLIP) {
+                        if (quality != effectiveQuality) NPLogger.w("NERI-PlayerManager",
+                            "当前音质不可用，已自动降级: id=${song.id}, preferred=$effectiveQuality, resolved=$quality")
+                        return result.copy(full = success)
+                    }
+                    result = result.copy(preview = success)
+                }
+                is NeteasePlaybackResponseParser.PlaybackResult.Failure -> {
+                    result = result.copy(failure = parsed.reason)
+                    if (!shouldRetryNeteaseWithLowerQuality(parsed.reason)) break
+                }
+            }
+        }
+        return result
     }
 
     internal suspend fun hasCustomSources(): Boolean = runCatchingNonCancellation {

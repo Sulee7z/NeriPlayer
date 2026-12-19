@@ -140,6 +140,23 @@ class PartnerCatalogTest {
         assertEquals(listOf("AddSonglist", "DelSonglist", "AddSonglist"), writes)
     }
 
+    @Test fun `QQ reads legacy directories alongside modern rows and cannot write a collected or rejected row`() = runBlocking<Unit> {
+        var rejected = false
+        val http = client { request ->
+            if (request.url.encodedPath.contains("created")) {
+                val code = if (rejected) 403 else 0
+                """{"code":0,"subcode":$code,"data":{"disslist":[{"tid":8,"dirid":201,"diss_name":"Likes"}],
+                    "list":[{"tid":9,"dirId":11,"dirName":"Legacy"},{"tid":8,"dirid":201,"diss_name":"Likes"}]}}"""
+            } else """{"code":0,"data":{"cdlist":[{"dissid":10,"dirid":12,"dissname":"Collected"}]}}"""
+        }
+        val api = PartnerPlaylists(PartnerMusicPlatform.QQ, http) { mapOf("uin" to "o123", "qm_keyst" to "fixture") }
+        val lists = api.lists()
+        assertEquals(listOf(8L, 9L, 10L), lists.map { it.id })
+        assertEquals("Legacy", lists.single { it.writable }.title)
+        rejected = true
+        assertFalse(api.lists().single().writable)
+    }
+
     @Test fun `QQ pagination advances by raw rows and never treats invalid empty pages as removals`() = runBlocking<Unit> {
         var invalid = false
         val offsets = mutableListOf<Int>()

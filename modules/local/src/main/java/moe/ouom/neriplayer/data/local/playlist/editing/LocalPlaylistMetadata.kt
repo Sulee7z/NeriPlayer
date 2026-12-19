@@ -57,6 +57,20 @@ internal class LocalPlaylistMetadata(
 ) {
     private val syncStorage by lazySyncStorage
 
+    fun containsExplicitLocalFileReferenceCached(reference: String): Boolean? {
+        if (!state.initializationReadyFlow.value) return null
+        if (!LocalSongSupport.isLocalMediaUri(reference)) return false
+        val playlists = state.playlists.value
+        val localFiles = LocalFilesPlaylist.firstOrNull(playlists)
+        if (localFiles?.songs?.any { song ->
+                preferredLocalMediaReference(song.localFilePath, song.mediaUri) == reference
+            } == true
+        ) return true
+        return playlists.any { playlist ->
+            playlist.songs.any { song -> song.validExplicitLocalSourceReference() == reference }
+        }
+    }
+
     suspend fun refreshScannedLocalSongMetadata(
         songs: List<SongItem>,
         includeEmbeddedAssets: Boolean = false,

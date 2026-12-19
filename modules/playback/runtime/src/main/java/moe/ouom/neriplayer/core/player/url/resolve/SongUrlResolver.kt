@@ -99,15 +99,7 @@ internal class SongUrlResolver(
                 song, playbackRequestTokenOverride ?: playbackAttempt.requestToken, rawLocalReference, localResolution
             )
             if (localResolution is LocalPlaybackReferenceResolution.Playable) {
-                val localMediaUri = localResolution.reference
-                val playbackAudioInfo = localMediaUri.toLocalPlaybackUri()
-                    ?.let { buildLocalPlaybackAudioInfo(it, engine.application) }
-                    ?: buildLocalPlaybackAudioInfo(song, engine.application)
-                bili.prepareBiliPlaybackSkipsForResolvedPlayback(song, playbackRequestTokenOverride)
-                return SongUrlResult.Success(
-                    url = LocalPlaybackMediaResolver.playableUrl(localMediaUri) ?: localMediaUri,
-                    audioInfo = playbackAudioInfo
-                )
+                return playableLocalResult(song, localResolution.reference, playbackRequestTokenOverride)
             }
             if (localResolution is LocalPlaybackReferenceResolution.Missing || localResolution.isPermissionLost()) {
                 recoverNeteaseSourceAfterMissingLocal(song, rawLocalReference, sourceContext)?.let { recoveredSong ->
@@ -185,6 +177,17 @@ internal class SongUrlResolver(
             shouldDeferNeteaseAlternateSources = shouldDeferNeteaseAlternateSources,
             preferCustomSources = preferCustomSources,
             retryBudget = retryBudget
+        )
+    }
+
+    private fun playableLocalResult(song: SongItem, reference: String, requestToken: Long?): SongUrlResult.Success {
+        val audioInfo = reference.toLocalPlaybackUri()
+            ?.let { buildLocalPlaybackAudioInfo(it, engine.application) }
+            ?: buildLocalPlaybackAudioInfo(song, engine.application)
+        bili.prepareBiliPlaybackSkipsForResolvedPlayback(song, requestToken)
+        return SongUrlResult.Success(
+            url = LocalPlaybackMediaResolver.playableUrl(reference) ?: reference,
+            audioInfo = audioInfo
         )
     }
 

@@ -35,7 +35,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import moe.ouom.neriplayer.common.logging.NPLogger
 import moe.ouom.neriplayer.network.http.readTextBounded
 import moe.ouom.neriplayer.data.model.SongItem
@@ -117,8 +116,6 @@ class QQMusicApi(
     private val client: OkHttpClient,
     private val cookieProvider: () -> Map<String, String> = { emptyMap() }
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     private val playUrlCache = PlatformMediaCache()
 
     /** 当前是否持有可用的 QQ 登录态 (uin + 票据) */
@@ -178,47 +175,26 @@ class QQMusicApi(
                         .build()
                     val responseJson = execute(request)
                     val root = JSONObject(responseJson)
-                    if (root.optInt("code") != 0) {
-                        rejectedCode = root.optInt("code")
+                    if (root.optInt("code", -1) != 0 || root.optInt("subcode", 0) != 0) {
+                        rejectedCode = root.optInt("code", -1).takeUnless { it == 0 } ?: root.optInt("subcode")
                         NPLogger.w(TAG, "我的歌单(created)被拒: code=${root.optInt("code")} subcode=${root.optInt("subcode")}")
                         break
                     }
                     val data = root.optJSONObject("data") ?: break
-                    val list = data.optJSONArray("disslist") ?: data.optJSONArray("list") ?: break
+                    val modern = data.optJSONArray("disslist")
+                    val legacy = data.optJSONArray("list")
+                    val pageSize = maxOf(modern?.length() ?: 0, legacy?.length() ?: 0)
+                    if (pageSize == 0) break
                     var addedInPage = 0
-                    for (i in 0 until list.length()) {
-                        val item = list.optJSONObject(i) ?: continue
-                        val id = item.optLong("tid").takeIf { it > 0 } ?: item.optLong("dissid").takeIf { it > 0 } ?: continue
-                        val title = item.optString("diss_name")
-                            .takeIf { it.isNotBlank() }
-                            ?: item.optString("dissname").takeIf { it.isNotBlank() }
-                            ?: item.optString("title").takeIf { it.isNotBlank() }
-                            ?: continue
-                        if (!seen.add(id)) continue
-                        val isLikeFolder = title == "我喜欢" || title == "我喜欢的音乐"
-                        val rawPic = item.optString("diss_cover")
-                            .ifBlank { item.optString("logo") }
-                            .ifBlank { item.optString("imgurl") }
-                        out.add(
-                            QQPlaylistSummary(
-                                dissId = id,
-                                title = title,
-                                picUrl = (if (isLikeFolder && rawPic.isBlank()) QQ_LIKE_COVER else rawPic)
-                                    .takeIf { it.isNotBlank() }
-                                    ?.let { if (it.startsWith("http://")) "https://" + it.removePrefix("http://") else it },
-                                listenCount = item.optLong("listen_num"),
-                                songCount = item.optInt("song_count", item.optInt("song_cnt")),
-                                ownedDirectory = item.optLong("dirid", item.optLong("dirId")).takeIf {
-                                    it > 0 && it !in 201L..209L && !isLikeFolder && title != "QZone背景音乐" &&
-                                        title != "本地上传" && item.optInt("dir_show", 1) == 1
-                                }
-                            )
-                        )
+                    for (list in listOfNotNull(modern, legacy)) for (i in 0 until list.length()) {
+                        val summary = list.optJSONObject(i)?.let { parseUserPlaylist(it, created = true) } ?: continue
+                        if (!seen.add(summary.dissId)) continue
+                        out.add(summary)
                         addedInPage += 1
                     }
                     NPLogger.d(TAG, "我的歌单(created, sin=$offset): +$addedInPage (total=${out.size})")
-                    if (list.length() < num || (page > 0 && addedInPage == 0)) break
-                    offset += list.length()
+                    if (pageSize < num || (page > 0 && addedInPage == 0)) break
+                    offset += pageSize
                     page += 1
                 }
             }
@@ -244,8 +220,8 @@ class QQMusicApi(
                         .build()
                     val responseJson = execute(request)
                     val root = JSONObject(responseJson)
-                    if (root.optInt("code") != 0) {
-                        rejectedCode = root.optInt("code")
+                    if (root.optInt("code", -1) != 0 || root.optInt("subcode", 0) != 0) {
+                        rejectedCode = root.optInt("code", -1).takeUnless { it == 0 } ?: root.optInt("subcode")
                         NPLogger.w(TAG, "我的歌单(favorite)被拒: code=${root.optInt("code")} subcode=${root.optInt("subcode")}")
                         break
                     }
@@ -254,27 +230,9 @@ class QQMusicApi(
                         ?: break
                     var addedInPage = 0
                     for (i in 0 until list.length()) {
-                        val item = list.optJSONObject(i) ?: continue
-                        if (item.optInt("dir_show", 1) == 0) continue
-                        val id = item.optString("dissid").ifBlank { item.optString("tid") }.toLongOrNull() ?: continue
-                        val title = item.optString("dissname")
-                            .takeIf { it.isNotBlank() }
-                            ?: item.optString("diss_name").takeIf { it.isNotBlank() }
-                            ?: continue
-                        if (!seen.add(id)) continue
-                        out.add(
-                            QQPlaylistSummary(
-                                dissId = id,
-                                title = title,
-                                picUrl = item.optString("logo")
-                                    .ifBlank { item.optString("diss_cover") }
-                                    .ifBlank { item.optString("imgurl") }
-                                    .takeIf { it.isNotBlank() }
-                                    ?.let { if (it.startsWith("http://")) "https://" + it.removePrefix("http://") else it },
-                                listenCount = item.optLong("listennum"),
-                                songCount = item.optInt("songnum")
-                            )
-                        )
+                        val summary = list.optJSONObject(i)?.let { parseUserPlaylist(it, created = false) } ?: continue
+                        if (!seen.add(summary.dissId)) continue
+                        out.add(summary)
                         addedInPage += 1
                     }
                     NPLogger.d(TAG, "我的歌单(favorite, sin=$offset): +$addedInPage (total=${out.size})")
@@ -288,6 +246,28 @@ class QQMusicApi(
             }
             out
         }
+    }
+
+    private fun parseUserPlaylist(item: JSONObject, created: Boolean): QQPlaylistSummary? {
+        val visible = item.optInt("dir_show", 1) == 1
+        if (!created && !visible) return null
+        val ids = if (created) listOf("tid", "dissid") else listOf("dissid", "tid")
+        val id = ids.map { item.optLong(it) }.firstOrNull { it > 0L } ?: return null
+        fun firstText(vararg keys: String) = keys.firstNotNullOfOrNull { key ->
+            (item.opt(key) as? String)?.trim()?.takeIf(String::isNotBlank)
+        }
+        val title = firstText("diss_name", "dissname", "dirName", "title") ?: return null
+        val likes = title == "我喜欢" || title == "我喜欢的音乐"
+        val cover = firstText("diss_cover", "logo", "imgurl") ?: QQ_LIKE_COVER.takeIf { likes }
+        val directory = item.optLong("dirid", item.optLong("dirId")).takeIf {
+            created && visible && it > 0 && it !in 201L..209L && !likes && title != "QZone背景音乐" && title != "本地上传"
+        }
+        return QQPlaylistSummary(
+            dissId = id, title = title, picUrl = cover?.let { if (it.startsWith("http://")) "https://" + it.removePrefix("http://") else it },
+            listenCount = item.optLong("listen_num", item.optLong("listennum")),
+            songCount = item.optInt("song_count", item.optInt("song_cnt", item.optInt("songnum"))),
+            ownedDirectory = directory
+        )
     }
 
     /**
