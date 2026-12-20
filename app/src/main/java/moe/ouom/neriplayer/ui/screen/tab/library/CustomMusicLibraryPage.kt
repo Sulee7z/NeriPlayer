@@ -5,14 +5,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,7 +35,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import moe.ouom.neriplayer.common.R
 import moe.ouom.neriplayer.core.di.AppContainer
@@ -36,7 +42,9 @@ import moe.ouom.neriplayer.ui.navigation.LocalMiniPlayerHeight
 import moe.ouom.neriplayer.ui.viewmodel.tab.PlaylistSummary
 import moe.ouom.neriplayer.ui.theme.neriRoundedShape
 import moe.ouom.neriplayer.data.model.music.PartnerMusicPlatform
-import moe.ouom.neriplayer.ui.screen.playlist.partnerCatalog
+import moe.ouom.neriplayer.ui.screen.playlist.KUGOU_DAILY_ID
+import moe.ouom.neriplayer.ui.screen.playlist.partnerReadError
+import moe.ouom.neriplayer.ui.screen.playlist.rememberPartnerCatalog
 
 @Composable
 internal fun CustomMusicLibraryPage(
@@ -45,27 +53,24 @@ internal fun CustomMusicLibraryPage(
     offlineMode: Boolean,
     onClick: (PlaylistSummary) -> Unit
 ) {
-    val cookiesFlow = when (platform) {
-        "qq" -> AppContainer.qqCookieRepo.cookieFlow
-        "kugou" -> AppContainer.kugouCookieRepo.cookieFlow
-        else -> AppContainer.kuwoCookieRepo.cookieFlow
-    }
-    val cookies by cookiesFlow.collectAsStateWithLifecycle()
-    val catalog = remember(platform, cookies) { partnerCatalog(requireNotNull(PartnerMusicPlatform.channel(platform))) }
-    val readError = stringResource(R.string.partner_sync_read_error)
+    val provider = requireNotNull(PartnerMusicPlatform.channel(platform))
+    val catalog = rememberPartnerCatalog(provider)
+    val context = LocalContext.current
+    val daily = if (provider == PartnerMusicPlatform.KUGOU && !offlineMode) PlaylistSummary(
+        KUGOU_DAILY_ID, stringResource(R.string.kugou_daily_songs), "", 0L, 0, platform, catalog.account
+    ) else null
     val emptyAccount = stringResource(R.string.partner_sync_empty_account)
     var retry by remember(platform) { mutableIntStateOf(0) }
-    var playlists by remember(platform) { mutableStateOf<List<PlaylistSummary>>(emptyList()) }
-    var loading by remember(platform) { mutableStateOf(false) }
-    var error by remember(platform) { mutableStateOf<String?>(null) }
-    LaunchedEffect(platform, cookies, offlineMode, retry) {
+    var playlists by remember(catalog, offlineMode) { mutableStateOf<List<PlaylistSummary>>(emptyList()) }
+    var loading by remember(catalog, offlineMode) { mutableStateOf(!offlineMode) }
+    var error by remember(catalog, offlineMode) { mutableStateOf<String?>(null) }
+    LaunchedEffect(catalog, offlineMode, retry) {
         playlists = emptyList()
         error = null
         if (offlineMode) { loading = false; return@LaunchedEffect }
         loading = true
-        error = null
         try {
-            playlists = if (catalog.signedIn) {
+            playlists = if (catalog.hasSavedAccount) {
                 catalog.lists().map {
                     PlaylistSummary(it.id, it.title, it.cover.orEmpty(), 0, it.count, platform, catalog.account)
                 }.also { if (it.isEmpty()) error = emptyAccount }
@@ -92,10 +97,11 @@ internal fun CustomMusicLibraryPage(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            error = readError
+            error = context.partnerReadError(failure)
         } finally { loading = false }
     }
-    CustomMusicLibraryContent(playlists, listState, loading, error, offlineMode, { retry++ }, onClick)
+    CustomMusicLibraryContent(playlists, listState, loading, error, offlineMode, { retry++ }, onClick,
+        daily = daily, accountLibrary = catalog.hasSavedAccount)
 }
 
 /** Use the same artwork, typography, hit area and spacing as the official remote library. */
@@ -107,7 +113,9 @@ internal fun CustomMusicLibraryContent(
     error: String?,
     offlineMode: Boolean,
     onRetry: () -> Unit,
-    onClick: (PlaylistSummary) -> Unit
+    onClick: (PlaylistSummary) -> Unit,
+    daily: PlaylistSummary? = null,
+    accountLibrary: Boolean? = null
 ) {
     val context = LocalContext.current
     val shape = neriRoundedShape(12.dp)
@@ -118,6 +126,25 @@ internal fun CustomMusicLibraryContent(
             bottom = 8.dp + LocalMiniPlayerHeight.current),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        if (daily != null && !offlineMode) item(key = "kugou:daily") {
+            ListItem(
+                headlineContent = { Text(daily.name) },
+                leadingContent = { Icon(Icons.Outlined.CalendarToday, null, tint = MaterialTheme.colorScheme.primary) },
+                supportingContent = { Text(stringResource(if (accountLibrary == true) R.string.kugou_daily_account
+                    else R.string.kugou_daily_guest)) },
+                modifier = Modifier.fillMaxWidth().clickable { onClick(daily) }
+            )
+        }
+        if (accountLibrary != null && !offlineMode) item(key = "playlist-heading") {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(if (accountLibrary) R.string.partner_account_lists else R.string.partner_popular_lists),
+                    style = MaterialTheme.typography.titleMedium)
+                if (error == null && playlists.isNotEmpty()) IconButton(onClick = onRetry, enabled = !loading) {
+                    Icon(Icons.Outlined.Refresh, stringResource(R.string.action_refresh))
+                }
+            }
+        }
         if (loading) item {
             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -127,7 +154,7 @@ internal fun CustomMusicLibraryContent(
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(error ?: stringResource(if (offlineMode) R.string.qq_playlist_offline_unavailable
                     else R.string.qq_playlist_empty))
-                if (!offlineMode) TextButton(onClick = onRetry) { Text(stringResource(R.string.ftp_refresh)) }
+                if (!offlineMode) TextButton(onClick = onRetry) { Text(stringResource(R.string.action_refresh)) }
             }
         }
         items(playlists, key = { "${it.source}:${it.id}" }) { playlist ->

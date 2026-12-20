@@ -113,14 +113,14 @@
 <string name="settings_custom_source_bypass_proxy">Custom Source Bypass Proxy</string>
 <string name="settings_custom_source_bypass_proxy_desc">When on, custom source (LX script) requests always connect directly; when off, they follow the bypass setting above</string>
 <string name="settings_kugou_login_hint">Login on the Kugou website, then copy and paste the browser Cookie</string>
-<string name="settings_kugou_login_success">Kugou Music login success</string>
+<string name="settings_kugou_login_success">Kugou sign-in saved. View your playlists in Library.</string>
 <string name="settings_kugou_saved_cookie_message">Saved Kugou Music Cookie found. You can log out to clear it, or login again to refresh.</string>
 <string name="settings_kugou_saved_cookie_title">Kugou Music login detected</string>
 <string name="settings_kugou_status_missing">No usable Cookie detected. Tap to login or import</string>
 <string name="settings_kugou_status_saved_invalid">Saved Cookie detected but may be invalid. Tap to refresh or log out</string>
 <string name="settings_kugou_status_valid">Saved, last updated %1$s</string>
 <string name="settings_kuwo_login_hint">Login on the Kuwo website, then copy and paste the browser Cookie</string>
-<string name="settings_kuwo_login_success">Kuwo Music login success</string>
+<string name="settings_kuwo_login_success">Kuwo sign-in saved. View your playlists in Library.</string>
 <string name="settings_kuwo_saved_cookie_message">Saved Kuwo Music Cookie found. You can log out to clear it, or login again to refresh.</string>
 <string name="settings_kuwo_saved_cookie_title">Kuwo Music login detected</string>
 <string name="settings_kuwo_status_missing">No usable Cookie detected. Tap to login or import</string>

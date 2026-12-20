@@ -112,14 +112,14 @@
 <string name="settings_custom_source_bypass_proxy">自定义音源绕过代理</string>
 <string name="settings_custom_source_bypass_proxy_desc">开启后自定义音源(洛雪脚本)的请求始终直连；关闭则跟随上方绕过设置</string>
 <string name="settings_kugou_login_hint">在酷狗音乐官网登录后，复制浏览器中的 Cookie 粘贴导入</string>
-<string name="settings_kugou_login_success">酷狗音乐登录成功</string>
+<string name="settings_kugou_login_success">已保存酷狗登录信息，请在媒体库查看歌单</string>
 <string name="settings_kugou_saved_cookie_message">检测到本地已保存酷狗音乐 Cookie。你可以退出登录清空旧信息，或继续登录以刷新。</string>
 <string name="settings_kugou_saved_cookie_title">检测到已保存的酷狗音乐登录态</string>
 <string name="settings_kugou_status_missing">未检测到可用 Cookie，点击重新登录或导入</string>
 <string name="settings_kugou_status_saved_invalid">检测到已保存的 Cookie，但当前可能无效，点击可刷新或退出登录</string>
 <string name="settings_kugou_status_valid">已保存，最近更新于 %1$s</string>
 <string name="settings_kuwo_login_hint">在酷我音乐官网登录后，复制浏览器中的 Cookie 粘贴导入</string>
-<string name="settings_kuwo_login_success">酷我音乐登录成功</string>
+<string name="settings_kuwo_login_success">已保存酷我登录信息，请在媒体库查看歌单</string>
 <string name="settings_kuwo_saved_cookie_message">检测到本地已保存酷我音乐 Cookie。你可以退出登录清空旧信息，或继续登录以刷新。</string>
 <string name="settings_kuwo_saved_cookie_title">检测到已保存的酷我音乐登录态</string>
 <string name="settings_kuwo_status_missing">未检测到可用 Cookie，点击重新登录或导入</string>

@@ -35,6 +35,7 @@ import moe.ouom.neriplayer.platform.stream.PlatformMediaCache
 import moe.ouom.neriplayer.platform.stream.mediaUrl
 import moe.ouom.neriplayer.platform.stream.mediaUrls
 import moe.ouom.neriplayer.platform.auth.PlatformLoginCookies
+import moe.ouom.neriplayer.platform.auth.platformCookieHeader
 
 private const val TAG = "KuwoApi"
 
@@ -126,53 +127,6 @@ class KuwoApi(
                 throw e
             } catch (e: Exception) {
                 NPLogger.d(TAG, "热门歌单加载失败: ${e.message}")
-                emptyList()
-            }
-        }
-    }
-
-    /** 登录用户的歌单(尽力而为, 需要 kw_token csrf, 失败返回空由调用方回退热门) */
-    suspend fun getUserPlaylists(uid: String, count: Int = 30): List<KuwoPlaylistSummary> {
-        if (uid.isBlank()) return emptyList()
-        return withContext(Dispatchers.IO) {
-            try {
-                val url = "https://www.kuwo.cn/api/www/playlist/getUserPlaylist"
-                    .toHttpUrl()
-                    .newBuilder()
-                    .addQueryParameter("uid", uid)
-                    .addQueryParameter("pn", "1")
-                    .addQueryParameter("rn", count.toString())
-                    .build()
-                val responseJson = execute(url.toString())
-                val root = JSONObject(responseJson)
-                if (root.optInt("code") != 200) return@withContext emptyList()
-                val dataObj = root.optJSONObject("data") ?: return@withContext emptyList()
-                val list = dataObj.optJSONArray("list")
-                    ?: dataObj.optJSONObject("list")?.optJSONArray("data")
-                    ?: return@withContext emptyList()
-                buildList {
-                    for (i in 0 until list.length()) {
-                        val item = list.optJSONObject(i) ?: continue
-                        val id = item.optString("id").toLongOrNull()
-                            ?: item.optLong("playlistId").takeIf { it > 0L }
-                            ?: continue
-                        val title = item.optString("name").takeIf { it.isNotBlank() } ?: continue
-                        add(
-                            KuwoPlaylistSummary(
-                                playlistId = id,
-                                title = title,
-                                picUrl = item.optString("pic")
-                                    .takeIf { it.isNotBlank() },
-                                listenCount = item.optLong("listencnt"),
-                                songCount = item.optInt("total")
-                            )
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                NPLogger.d(TAG, "我的歌单加载失败: ${e.message}")
                 emptyList()
             }
         }
@@ -295,8 +249,9 @@ class KuwoApi(
             .header("User-Agent", KUWO_PC_UA)
         if (url.startsWith("https://www.kuwo.cn/") || url.startsWith("https://nplserver.kuwo.cn/")) {
             requestBuilder.header("Referer", "https://www.kuwo.cn/")
-            if (cookies.isNotEmpty()) requestBuilder.header("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
-            cookies["kw_token"]?.takeIf(String::isNotBlank)?.let { requestBuilder.header("csrf", it) }
+            cookies.platformCookieHeader().takeIf(String::isNotEmpty)?.let { requestBuilder.header("Cookie", it) }
+            cookies["kw_token"]?.takeIf { it.isNotBlank() && it.all { ch -> ch.code in 33..126 } }
+                ?.let { requestBuilder.header("csrf", it) }
         }
         return client.newCall(requestBuilder.build()).awaitResponse { response ->
             if (!response.isSuccessful) {

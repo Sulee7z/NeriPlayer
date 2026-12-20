@@ -36,7 +36,7 @@ import moe.ouom.neriplayer.data.model.auth.SavedCookieAuthHealth
 import moe.ouom.neriplayer.data.model.auth.SavedCookieAuthState
 import org.json.JSONObject
 import moe.ouom.neriplayer.platform.auth.commitPlatformMutation
-import moe.ouom.neriplayer.platform.auth.sanitizePlatformCookies
+import moe.ouom.neriplayer.platform.auth.PlatformLoginCookies
 
 private const val KUWO_AUTH_PREFS = "kuwo_auth_secure_prefs"
 private const val KEY_KUWO_AUTH_BUNDLE = "kuwo_auth_bundle"
@@ -44,8 +44,7 @@ private const val KEY_KUWO_AUTH_BUNDLE = "kuwo_auth_bundle"
 /**
  * 酷我音乐登录 cookie。
  *
- * 在 www.kuwo.cn 登录后复制 Cookie 导入即可; kw_token/csrf 等 cookie
- * 用于用户歌单接口, 没有登录态时媒体库展示热门歌单。
+ * 网页登录与导入共用账号字段解析。登录信息完整只代表可发起请求。
  */
 class KuwoCookieRepository(private val context: Context) : PlatformCookieRepository {
     private var encryptedPrefs: SharedPreferences
@@ -70,7 +69,7 @@ class KuwoCookieRepository(private val context: Context) : PlatformCookieReposit
     override fun getAuthHealthOnce(): SavedCookieAuthHealth = _authHealthFlow.value
 
     override fun saveCookies(cookies: Map<String, String>) {
-        val normalized = sanitizePlatformCookies(cookies)
+        val normalized = PlatformLoginCookies.kuwo(cookies)
         encryptedPrefs.commitPlatformMutation {
             putString(KEY_KUWO_AUTH_BUNDLE, encode(normalized))
         }
@@ -90,7 +89,7 @@ class KuwoCookieRepository(private val context: Context) : PlatformCookieReposit
     }
 
     private fun evaluateHealth(cookies: Map<String, String>): SavedCookieAuthHealth {
-        val state = if (moe.ouom.neriplayer.platform.auth.PlatformLoginCookies.hasKuwo(cookies)) {
+        val state = if (PlatformLoginCookies.hasKuwo(cookies)) {
             SavedCookieAuthState.Valid
         } else {
             SavedCookieAuthState.Missing
@@ -114,7 +113,7 @@ class KuwoCookieRepository(private val context: Context) : PlatformCookieReposit
                 val key = keys.next()
                 out[key] = root.optString(key, "")
             }
-            out
+            PlatformLoginCookies.kuwo(out)
         }.getOrDefault(emptyMap())
     }
 

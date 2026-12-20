@@ -25,8 +25,6 @@ package moe.ouom.neriplayer.ui.screen.tab.library
 
 import moe.ouom.neriplayer.platform.youtube.settings.YouTubeContentSettings
 import moe.ouom.neriplayer.platform.youtube.settings.visiblePlaylistSongs
-import androidx.compose.runtime.CompositionLocalProvider
-import moe.ouom.neriplayer.ui.theme.neriRoundedShape
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Column
@@ -35,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -52,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,6 +81,7 @@ import moe.ouom.neriplayer.common.logging.NPLogger
 import kotlinx.coroutines.withContext
 import moe.ouom.neriplayer.common.R as CoreCommonR
 import moe.ouom.neriplayer.core.di.AppContainer
+import moe.ouom.neriplayer.ui.theme.neriRoundedShape
 import moe.ouom.neriplayer.platform.youtube.config.YouTubeFeatureGate
 import moe.ouom.neriplayer.data.model.stats.PlaybackStatsPeriod
 import moe.ouom.neriplayer.data.model.settings.home.mergeVisibleHomeSectionOrder
@@ -444,10 +445,11 @@ fun LibraryScreen(
     var selectedNeteaseCategory by rememberSaveable {
         mutableIntStateOf(NETEASE_CATEGORY_PLAYLIST)
     }
-    val pullGate = remember { LibraryPullGate() }
+    val partnerLists = mapOf(LibraryTab.QQMUSIC to qqMusicListState, LibraryTab.KUGOU to rememberLazyListState(),
+        LibraryTab.KUWO to rememberLazyListState())
     var serverListState by remember { mutableStateOf<LazyListState?>(null) }
     // 顶部栏折叠判定和重复点击回顶共用同一份「当前列表」
-    fun activeListState(): LazyListState? = when (orderedTabs.getOrNull(pagerState.currentPage)) {
+    fun activeListState(): LazyListState? = when (val tab = orderedTabs.getOrNull(pagerState.currentPage)) {
         LibraryTab.LOCAL -> localListState
         LibraryTab.FAVORITE -> favoriteListState
         LibraryTab.NETEASE,
@@ -458,215 +460,188 @@ fun LibraryScreen(
         }
         LibraryTab.YTMUSIC -> youtubeMusicListState
         LibraryTab.BILI -> biliListState
-        LibraryTab.QQMUSIC, LibraryTab.KUGOU, LibraryTab.KUWO -> qqMusicListState
+        LibraryTab.QQMUSIC, LibraryTab.KUGOU, LibraryTab.KUWO -> partnerLists[tab]
         LibraryTab.FTP -> null
         LibraryTab.MY_MUSIC -> serverListState
         null -> null
     }
+    LibraryPagerTabSync(pagerState, tabOrder, initialTab, onTabChange)
+    LibraryPagerLayout(
+        pagerState, tabOrder, shownTab, topAppBarState, ::activeListState,
+        reselectRequests, onOpenStats, onOpenRecent
+    ) { tab ->
+        when (tab) {
+            LibraryTab.MY_MUSIC -> moe.ouom.neriplayer.ui.screen.server.MusicServerScreen(
+                onAlbumClick = onServerAlbumClick,
+                onArtistClick = onServerArtistClick,
+                showTitle = false,
+                onListStateAvailable = { serverListState = it },
+                offlineMode = offlineMode
+            )
+            LibraryTab.LOCAL -> LocalPlaylistList(
+                playlists = localPlaylists,
+                listState = localListState,
+                onCreate = { name -> vm.createLocalPlaylist(name.trim().ifBlank { defaultPlaylistName }) },
+                onClick = onLocalPlaylistClick,
+                onArtistClick = onLocalArtistClick,
+                onRename = { playlistId, newName -> vm.renameLocalPlaylist(playlistId, newName) },
+                onDelete = { playlistIds ->
+                    vm.deleteLocalPlaylists(playlistIds) { result ->
+                        showPlaylistDeleteResultGlobally(context = context, repository = localPlaylistRepo, result = result)
+                    }
+                },
+                onReorder = { order -> vm.reorderLocalPlaylists(order) },
+                offlineMode = offlineMode
+            )
+            LibraryTab.FAVORITE -> FavoritePlaylistList(
+                listState = favoriteListState,
+                onHotPlaylistClick = onHotPlaylistClick,
+                onNeteasePlaylistClick = onNeteasePlaylistClick,
+                onNeteaseAlbumClick = onNeteaseAlbumClick,
+                onNeteaseArtistClick = onNeteaseArtistClick,
+                onBiliPlaylistClick = onBiliPlaylistClick,
+                onYouTubeMusicPlaylistClick = onYouTubeMusicPlaylistClick,
+                onYouTubeMusicCreatorClick = onYouTubeMusicCreatorClick,
+                onBiliUploaderClick = onBiliUploaderClick,
+                offlineMode = offlineMode
+            )
+            LibraryTab.NETEASE, LibraryTab.NETEASEALBUM -> LibraryPullToRefresh(
+                refreshing = ui.neteaseRefreshing,
+                enabled = !offlineMode && topAppBarState.collapsedFraction <= 0.01f,
+                onRefresh = vm::refreshNeteaseLibrary
+            ) {
+                NeteaseLibraryList(
+                    playlists = ui.neteasePlaylists,
+                    albums = ui.neteaseAlbums,
+                    playlistListState = neteaseListState,
+                    albumListState = neteaseAlbumState,
+                    selectedCategory = selectedNeteaseCategory,
+                    onCategoryChange = { selectedNeteaseCategory = it },
+                    onPlaylistClick = onNeteasePlaylistClick,
+                    onAlbumClick = onNeteaseAlbumClick,
+                    onCloudClick = onNeteaseCloudClick,
+                    showCloudEntry = ui.neteaseLoggedIn,
+                    offlineMode = offlineMode,
+                    onRecentClick = onOpenNeteaseRecent
+                )
+            }
+            LibraryTab.YTMUSIC -> LibraryPullToRefresh(
+                refreshing = ui.youtubeMusicRefreshing,
+                enabled = !offlineMode && topAppBarState.collapsedFraction <= 0.01f,
+                onRefresh = vm::refreshYouTubeMusicPlaylists
+            ) {
+                YouTubeMusicPlaylistList(
+                    playlists = ui.youtubeMusicPlaylists,
+                    error = ui.youtubeMusicError,
+                    listState = youtubeMusicListState,
+                    onClick = onYouTubeMusicPlaylistClick,
+                    onRetry = { vm.refreshYouTubeMusicPlaylists() },
+                    offlineMode = offlineMode
+                )
+            }
+            LibraryTab.BILI -> LibraryPullToRefresh(
+                refreshing = ui.biliRefreshing,
+                enabled = !offlineMode && topAppBarState.collapsedFraction <= 0.01f,
+                onRefresh = vm::refreshBilibili
+            ) {
+                BiliPlaylistList(
+                    playlists = ui.biliPlaylists,
+                    error = ui.biliError,
+                    listState = biliListState,
+                    onClick = onBiliPlaylistClick,
+                    showWatchLaterEntry = ui.biliAccountMid != null,
+                    onWatchLaterClick = {
+                        ui.biliAccountMid?.let { mid ->
+                            onBiliWatchLaterClick(biliWatchLaterPlaylist(mid, watchLaterTitle))
+                        }
+                    },
+                    offlineMode = offlineMode
+                )
+            }
+            LibraryTab.FTP -> moe.ouom.neriplayer.ui.screen.ftp.FtpLibraryPage(offlineMode = offlineMode)
+            LibraryTab.KUGOU, LibraryTab.KUWO, LibraryTab.QQMUSIC -> CustomMusicLibraryPage(
+                platform = if (tab == LibraryTab.QQMUSIC) "qq" else tab.storageKey,
+                listState = partnerLists.getValue(tab),
+                offlineMode = offlineMode,
+                onClick = onCustomMusicPlaylistClick
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+private fun LibraryPagerLayout(
+    pagerState: PagerState,
+    tabOrder: LibraryTabOrder,
+    shownTab: LibraryTab?,
+    topAppBarState: TopAppBarState,
+    activeListState: () -> LazyListState?,
+    reselectRequests: MainTabReselectRequests?,
+    onOpenStats: () -> Unit,
+    onOpenRecent: () -> Unit,
+    content: @Composable (LibraryTab) -> Unit
+) {
+    val pullGate = remember { LibraryPullGate() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
         state = topAppBarState,
-        // follow the finger and stay put; a release snap reads as an unwanted bounce
         snapAnimationSpec = null,
         canScroll = {
-            // an active pull owns the upward drag so it can be pushed back and cancelled
             if (pullGate.pulling) return@exitUntilCollapsedScrollBehavior false
-            val activeListState = activeListState()
+            val list = activeListState()
             shouldAllowCollapsingTopAppBar(
-                canScrollForward = activeListState?.canScrollForward == true,
-                canScrollBackward = activeListState?.canScrollBackward == true,
+                canScrollForward = list?.canScrollForward == true,
+                canScrollBackward = list?.canScrollBackward == true,
                 collapsedFraction = topAppBarState.collapsedFraction
             )
         }
     )
     val scrollLibraryToTop: suspend () -> Unit = {
-        scrollMainTabToTop(topAppBarState) {
-            activeListState()?.scrollToTopForReselect()
-        }
+        scrollMainTabToTop(topAppBarState) { activeListState()?.scrollToTopForReselect() }
     }
     MainTabReselectEffect(reselectRequests, scrollLibraryToTop)
     val scope = rememberCoroutineScope()
-    val windowWidthDp = currentWindowWidthDp()
-    val isTabletLayout = windowWidthDp >= 720.dp
-    val pageHorizontalPadding = if (isTabletLayout) 28.dp else 0.dp
-
-    LibraryPagerTabSync(pagerState, tabOrder, initialTab, onTabChange)
-
+    val pageHorizontalPadding = if (currentWindowWidthDp() >= 720.dp) 28.dp else 0.dp
     CompositionLocalProvider(LocalLibraryPullGate provides pullGate) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        LargeTopAppBar(
-            title = { Text(stringResource(CoreCommonR.string.library_title)) },
-            modifier = Modifier.scrollToTopOnTitleBarTap(scrollLibraryToTop),
-            scrollBehavior = scrollBehavior,
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = Color.Transparent,
-                scrolledContainerColor = Color.Transparent
-            ),
-            actions = {
-                HapticIconButton(onClick = onOpenStats) {
-                    Icon(
-                        Icons.Filled.BarChart,
-                        contentDescription = stringResource(AppR.string.stats_title)
-                    )
-                }
-                HapticIconButton(onClick = onOpenRecent) {
-                    Icon(
-                        Icons.Outlined.History,
-                        contentDescription = stringResource(CoreCommonR.string.library_recent_played)
-                    )
-                }
-            }
-        )
-
-        Card(
-            shape = neriRoundedShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0f)
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            modifier = Modifier
-                // 底部不留外边距，列表要延伸到手势条下方
-                .padding(start = pageHorizontalPadding, end = pageHorizontalPadding, top = 12.dp)
-                .widthIn(max = 1180.dp)
-                .fillMaxWidth()
-                .weight(1f)
+        Column(
+            Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(Modifier.fillMaxSize()) {
-                val currentTab = orderedTabs.getOrNull(pagerState.currentPage)
-                LibraryMainTabs(
-                    tabs = orderedTabs,
-                    selectedTabIndex = orderedTabs.indexOf(shownTab),
-                    onTabSelected = { index ->
-                        scope.launch {
-                            pagerState.animateScrollToPage(index)
-                        }
-                    },
-                    onReorder = tabOrder.save
-                )
-
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                    pageSpacing = 0.dp
-                ) { page ->
-                    when (orderedTabs[page]) {
-                        LibraryTab.MY_MUSIC -> moe.ouom.neriplayer.ui.screen.server.MusicServerScreen(
-                            onAlbumClick = onServerAlbumClick,
-                            onArtistClick = onServerArtistClick,
-                            showTitle = false,
-                            onListStateAvailable = { serverListState = it },
-                            offlineMode = offlineMode
-                        )
-                        LibraryTab.LOCAL -> LocalPlaylistList(
-                            playlists = localPlaylists,
-                            listState = localListState,
-                            onCreate = { name ->
-                                val finalName = name.trim().ifBlank { defaultPlaylistName }
-                                vm.createLocalPlaylist(finalName)
-                            },
-                            onClick = onLocalPlaylistClick,
-                            onArtistClick = onLocalArtistClick,
-                            onRename = { playlistId, newName ->
-                                vm.renameLocalPlaylist(playlistId, newName)
-                            },
-                            onDelete = { playlistIds ->
-                                vm.deleteLocalPlaylists(playlistIds) { result ->
-                                    showPlaylistDeleteResultGlobally(
-                                        context = context,
-                                        repository = localPlaylistRepo,
-                                        result = result
-                                    )
-                                }
-                            },
-                            onReorder = { order ->
-                                vm.reorderLocalPlaylists(order)
-                            },
-                            offlineMode = offlineMode
-                        )
-
-                        LibraryTab.FAVORITE -> FavoritePlaylistList(
-                            listState = favoriteListState,
-                            onHotPlaylistClick = onHotPlaylistClick,
-                            onNeteasePlaylistClick = onNeteasePlaylistClick,
-                            onNeteaseAlbumClick = onNeteaseAlbumClick,
-                            onNeteaseArtistClick = onNeteaseArtistClick,
-                            onBiliPlaylistClick = onBiliPlaylistClick,
-                            onYouTubeMusicPlaylistClick = onYouTubeMusicPlaylistClick,
-                            onYouTubeMusicCreatorClick = onYouTubeMusicCreatorClick,
-                            onBiliUploaderClick = onBiliUploaderClick,
-                            offlineMode = offlineMode
-                        )
-
-                        LibraryTab.NETEASE,
-                        LibraryTab.NETEASEALBUM -> LibraryPullToRefresh(
-                            refreshing = ui.neteaseRefreshing,
-                            enabled = !offlineMode && topAppBarState.collapsedFraction <= 0.01f,
-                            onRefresh = vm::refreshNeteaseLibrary
-                        ) { NeteaseLibraryList(
-                            playlists = ui.neteasePlaylists,
-                            albums = ui.neteaseAlbums,
-                            playlistListState = neteaseListState,
-                            albumListState = neteaseAlbumState,
-                            selectedCategory = selectedNeteaseCategory,
-                            onCategoryChange = { selectedNeteaseCategory = it },
-                            onPlaylistClick = onNeteasePlaylistClick,
-                            onAlbumClick = onNeteaseAlbumClick,
-                            onCloudClick = onNeteaseCloudClick,
-                            showCloudEntry = ui.neteaseLoggedIn,
-                            offlineMode = offlineMode,
-                            onRecentClick = onOpenNeteaseRecent
-                        ) }
-
-                        LibraryTab.YTMUSIC -> LibraryPullToRefresh(
-                            refreshing = ui.youtubeMusicRefreshing,
-                            enabled = !offlineMode && topAppBarState.collapsedFraction <= 0.01f,
-                            onRefresh = vm::refreshYouTubeMusicPlaylists
-                        ) { YouTubeMusicPlaylistList(
-                            playlists = ui.youtubeMusicPlaylists,
-                            error = ui.youtubeMusicError,
-                            listState = youtubeMusicListState,
-                            onClick = onYouTubeMusicPlaylistClick,
-                            onRetry = { vm.refreshYouTubeMusicPlaylists() },
-                            offlineMode = offlineMode
-                        ) }
-
-                        LibraryTab.BILI -> LibraryPullToRefresh(
-                            refreshing = ui.biliRefreshing,
-                            enabled = !offlineMode && topAppBarState.collapsedFraction <= 0.01f,
-                            onRefresh = vm::refreshBilibili
-                        ) { BiliPlaylistList(
-                            playlists = ui.biliPlaylists,
-                            error = ui.biliError,
-                            listState = biliListState,
-                            onClick = onBiliPlaylistClick,
-                            showWatchLaterEntry = ui.biliAccountMid != null,
-                            onWatchLaterClick = {
-                                ui.biliAccountMid?.let { mid ->
-                                    onBiliWatchLaterClick(biliWatchLaterPlaylist(mid, watchLaterTitle))
-                                }
-                            },
-                            offlineMode = offlineMode
-                        ) }
-
-                        LibraryTab.FTP -> moe.ouom.neriplayer.ui.screen.ftp.FtpLibraryPage(offlineMode = offlineMode)
-                        LibraryTab.KUGOU, LibraryTab.KUWO, LibraryTab.QQMUSIC -> CustomMusicLibraryPage(
-                            platform = when (orderedTabs[page]) {
-                                LibraryTab.QQMUSIC -> "qq"
-                                LibraryTab.KUGOU -> "kugou"
-                                else -> "kuwo"
-                            },
-                            listState = qqMusicListState,
-                            offlineMode = offlineMode,
-                            onClick = onCustomMusicPlaylistClick
-                        )
+            LargeTopAppBar(
+                title = { Text(stringResource(CoreCommonR.string.library_title)) },
+                modifier = Modifier.scrollToTopOnTitleBarTap(scrollLibraryToTop),
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent
+                ),
+                actions = {
+                    HapticIconButton(onClick = onOpenStats) {
+                        Icon(Icons.Filled.BarChart, contentDescription = stringResource(AppR.string.stats_title))
+                    }
+                    HapticIconButton(onClick = onOpenRecent) {
+                        Icon(Icons.Outlined.History, contentDescription = stringResource(CoreCommonR.string.library_recent_played))
+                    }
+                }
+            )
+            Card(
+                shape = neriRoundedShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                modifier = Modifier.padding(start = pageHorizontalPadding, end = pageHorizontalPadding, top = 12.dp)
+                    .widthIn(max = 1180.dp).fillMaxWidth().weight(1f)
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    LibraryMainTabs(
+                        tabs = tabOrder.tabs,
+                        selectedTabIndex = tabOrder.tabs.indexOf(shownTab),
+                        onTabSelected = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
+                        onReorder = tabOrder.save
+                    )
+                    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                        content(tabOrder.tabs[page])
                     }
                 }
             }
         }
-    }
     }
 }

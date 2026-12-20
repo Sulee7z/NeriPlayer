@@ -43,12 +43,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -60,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +74,7 @@ import moe.ouom.neriplayer.common.R
 import moe.ouom.neriplayer.platform.kugou.api.KugouPlaylistDetail
 import moe.ouom.neriplayer.platform.kuwo.api.KuwoPlaylistDetail
 import moe.ouom.neriplayer.platform.playlist.toPartnerSong
+import moe.ouom.neriplayer.platform.playlist.kugouDailySongs
 import moe.ouom.neriplayer.data.model.music.PartnerMusicPlatform
 import moe.ouom.neriplayer.core.di.AppContainer
 import moe.ouom.neriplayer.data.model.SongItem
@@ -79,6 +83,9 @@ import moe.ouom.neriplayer.ui.navigation.LocalMiniPlayerHeight
 import moe.ouom.neriplayer.ui.haptic.HapticIconButton
 import moe.ouom.neriplayer.ui.viewmodel.tab.PlaylistSummary
 import moe.ouom.neriplayer.ui.screen.playlist.detail.PlaylistModernSongRow
+
+// Real remote playlist IDs must be positive. This route never enters PartnerList or the sync store.
+internal const val KUGOU_DAILY_ID = -1L
 
 enum class KugouKuwoPlatform {
     KUGOU,
@@ -107,8 +114,9 @@ fun KugouKuwoPlaylistDetailScreen(
     val offlineError = stringResource(R.string.qq_playlist_offline_unavailable)
     val provider = if (platform == KugouKuwoPlatform.KUGOU) PartnerMusicPlatform.KUGOU else PartnerMusicPlatform.KUWO
     val catalog = rememberPartnerCatalog(provider)
+    val daily = provider == PartnerMusicPlatform.KUGOU && playlist.id == KUGOU_DAILY_ID
+    val context = LocalContext.current
     val changed = stringResource(R.string.partner_sync_changed)
-    val readError = stringResource(R.string.partner_sync_read_error)
     var revision by androidx.compose.runtime.remember(playlist) { androidx.compose.runtime.mutableIntStateOf(0) }
     val state by produceState<KKPlaylistUiState>(
         initialValue = KKPlaylistUiState.Loading,
@@ -119,11 +127,15 @@ fun KugouKuwoPlaylistDetailScreen(
         value = KKPlaylistUiState.Loading
         value = if (offlineMode) {
             KKPlaylistUiState.Error(offlineError)
-        } else if (playlist.partnerAccount != null && (!catalog.signedIn || playlist.partnerAccount != catalog.account)) {
+        } else if (playlist.partnerAccount != null && (playlist.partnerAccount != catalog.account || !daily && !catalog.signedIn)) {
             KKPlaylistUiState.Error(changed)
         } else {
             withContext(Dispatchers.IO) {
                 runCatching {
+                    if (daily) {
+                        val tracks = catalog.kugouDailySongs()
+                        return@runCatching KKPlaylistUiState.Ready(playlist.name, tracks.firstOrNull()?.coverUrl, tracks)
+                    }
                     if (playlist.partnerAccount != null) {
                         val snapshot = catalog.read(playlist.asPartnerList(provider))
                         return@runCatching KKPlaylistUiState.Ready(playlist.name, playlist.picUrl, snapshot.tracks.map { it.song })
@@ -153,7 +165,7 @@ fun KugouKuwoPlaylistDetailScreen(
                     onSuccess = { it },
                     onFailure = {
                         if (it is kotlinx.coroutines.CancellationException) throw it
-                        KKPlaylistUiState.Error(readError)
+                        KKPlaylistUiState.Error(context.partnerReadError(it))
                     }
                 )
             }
@@ -177,8 +189,12 @@ fun KugouKuwoPlaylistDetailScreen(
                     }
                 },
                 actions = {
-                    if (!offlineMode && ready != null) PartnerSyncAction(remote = playlist.asPartnerList(provider),
-                        expectedAccount = playlist.partnerAccount, onApplied = { revision++ })
+                    if (!offlineMode && ready != null) {
+                        if (daily) HapticIconButton(onClick = { revision++ }) {
+                            Icon(Icons.Outlined.Refresh, stringResource(R.string.recommend_refresh))
+                        } else PartnerSyncAction(remote = playlist.asPartnerList(provider),
+                            expectedAccount = playlist.partnerAccount, onApplied = { revision++ })
+                    }
                     HapticIconButton(
                         enabled = songs.isNotEmpty(),
                         onClick = { onSongClick(songs, 0) }
@@ -211,11 +227,11 @@ fun KugouKuwoPlaylistDetailScreen(
                     modifier = Modifier.fillMaxSize().padding(padding),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = current.message,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 32.dp)
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(current.message, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 32.dp))
+                        if (!offlineMode) TextButton(onClick = { revision++ }) { Text(stringResource(R.string.action_refresh)) }
+                    }
                 }
             }
 

@@ -85,7 +85,7 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
         }
     private val cookieDomains: List<String>
         get() = if (platform == PLATFORM_KUWO) {
-            listOf("kuwo.cn", "www.kuwo.cn")
+            listOf("kuwo.cn", "i.kuwo.cn", "www.kuwo.cn")
         } else {
             listOf("kugou.com", "login-user.kugou.com", "www.kugou.com")
         }
@@ -337,7 +337,7 @@ class KugouKuwoWebLoginActivity : ComponentActivity() {
                     }
                 }
         }
-        return if (platform == PLATFORM_KUGOU) PlatformLoginCookies.kugou(result) else result
+        return if (platform == PLATFORM_KUGOU) PlatformLoginCookies.kugou(result) else PlatformLoginCookies.kuwo(result)
     }
 
     private fun showNeriViewSnackbar(view: View, text: String, duration: Int) {

@@ -1,5 +1,6 @@
 package moe.ouom.neriplayer.ui.screen.playlist
 
+import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -81,6 +82,19 @@ private fun PartnerMusicPlatform.title() = when (this) {
     PartnerMusicPlatform.KUWO -> R.string.platform_kuwo
 }
 
+internal fun Context.partnerReadError(failure: Throwable): String {
+    val error = failure as? PlaylistSyncException
+    return when (error?.issue) {
+        PlaylistIssue.LOGIN -> getString(R.string.partner_account_relogin)
+        PlaylistIssue.CHANGED -> getString(R.string.partner_sync_changed)
+        PlaylistIssue.NETWORK -> getString(R.string.player_playback_network_error)
+        PlaylistIssue.FORMAT, PlaylistIssue.INCOMPLETE -> getString(R.string.partner_catalog_format_error)
+        PlaylistIssue.REJECTED -> error.serviceCode?.let { getString(R.string.partner_catalog_rejected, it) }
+            ?: getString(R.string.partner_sync_read_error)
+        else -> getString(R.string.partner_sync_read_error)
+    }
+}
+
 @Composable
 internal fun PartnerSyncAction(
     remote: PartnerList? = null,
@@ -128,6 +142,8 @@ private fun syncFailure(error: Exception, writing: Boolean = false): SyncStep.Me
         PlaylistIssue.CHANGED -> R.string.partner_sync_changed
         PlaylistIssue.READ_ONLY -> R.string.partner_sync_read_only
         PlaylistIssue.BUSY -> R.string.partner_sync_busy
+        PlaylistIssue.NETWORK -> if (writing) R.string.partner_sync_unverified else R.string.player_playback_network_error
+        PlaylistIssue.FORMAT -> if (writing) R.string.partner_sync_unverified else R.string.partner_catalog_format_error
         else -> if (writing) R.string.partner_sync_unverified else R.string.partner_sync_read_error
     })
 }

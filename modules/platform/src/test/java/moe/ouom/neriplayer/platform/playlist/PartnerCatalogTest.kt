@@ -31,7 +31,7 @@ class PartnerCatalogTest {
             assertEquals(32, request.url.queryParameter("signature")!!.length)
             assertEquals(123L, body.getLong("userid"))
             when (request.url.encodedPath) {
-                "/v7/get_all_list" -> """{"status":1,"data":{"info":{"self":[{"listid":7,"specialid":99,"name":"Own","count":1}],
+                "/v8/get_all_list" -> """{"status":1,"data":{"info":{"self":[{"listid":7,"specialid":99,"name":"Own","count":1}],
                     "collect":[{"listid":8,"name":"Other","list_create_userid":321}],"love":[{"listid":9,"name":"Likes"}]}}}"""
                 "/v4/get_list_all_file" -> {
                     assertEquals(7L, body.getLong("listid"))
@@ -64,6 +64,116 @@ class PartnerCatalogTest {
         api.change(target, snapshot.tracks, false)
         assertTrue(runCatching { api.change(lists.last().copy(writable = true), snapshot.tracks, true) }.isFailure)
         assertEquals(listOf("/v6/add_song", "/v4/delete_songs"), writes)
+    }
+
+    @Test fun `Kugou requests a full v8 catalog and reads aliases without promoting system or public ids`() = runBlocking<Unit> {
+        val pages = mutableListOf<Int>()
+        val http = client { request ->
+            val body = request.json()
+            assertEquals("/v8/get_all_list", request.url.encodedPath)
+            assertEquals(0, body.getInt("total_ver"))
+            assertEquals(123L, body.getLong("userid"))
+            assertEquals("a+b=c", body.getString("token"))
+            assertEquals("a+b=c", request.url.queryParameter("token"))
+            assertEquals("device", request.url.queryParameter("dfid"))
+            assertFalse(request.header("Cookie").orEmpty().contains("nickname="))
+            val page = body.getInt("page")
+            pages += page
+            val rows = if (page == 1) """[{"list_id":11,"list_name":"Mine","create_userid":123,"list_type":0,"m_count":20},
+                {"listid":12,"name":"Favorites","is_def":2,"type":0,"userid":123}]"""
+                else """[{"id":13,"name":"Collection","type":1,"list_create_userid":987,"list_create_listid":11},
+                       {"specialid":11,"name":"Public"}]"""
+            """{"status":1,"data":{"userid":123,"list_count":3,"lists":$rows}}"""
+        }
+        val api = PartnerPlaylists(PartnerMusicPlatform.KUGOU, http) {
+            mapOf("KuGoo" to "KugooID%3D123%26t%3Da%252Bb%253Dc", "KG_DFID" to "device", "nickname" to "测试")
+        }
+        val lists = api.lists()
+        assertEquals(listOf(1, 2), pages)
+        assertEquals(listOf(11L, 12L, 13L), lists.map { it.id })
+        assertEquals(20, lists.single { it.writable }.count)
+    }
+
+    @Test fun `Kugou version fallback stays read only and expired auth never becomes an empty collection`() = runBlocking<Unit> {
+        val paths = mutableListOf<String>()
+        var expired = false
+        val api = PartnerPlaylists(PartnerMusicPlatform.KUGOU, client { request ->
+            paths += request.url.encodedPath
+            if (expired) """{"status":0,"error_code":20017}"""
+            else if (request.url.encodedPath.startsWith("/v8/")) """{"status":1,"data":{"unsupported":true}}"""
+            else """{"status":1,"data":[{"listid":11,"name":"Legacy"}]}"""
+        }) { mapOf("KugooID" to "123", "t" to "fixture") }
+        assertEquals("Legacy", api.lists().single().title)
+        assertEquals(listOf("/v8/get_all_list", "/v7/get_all_list"), paths)
+        expired = true
+        val error = runCatching { api.lists() }.exceptionOrNull() as PlaylistSyncException
+        assertEquals(PlaylistIssue.LOGIN, error.issue)
+        assertEquals(3, paths.size)
+    }
+
+    @Test fun `daily feed has an empty POST body maps real fields and never requests cloud lists`() = runBlocking<Unit> {
+        val requests = mutableListOf<Request>()
+        val http = client { request ->
+            requests += request
+            assertEquals("/v3/everyday_song_recommend", request.url.encodedPath)
+            assertEquals("everydayrec.service.kugou.com", request.header("x-router"))
+            assertEquals("android", request.url.queryParameter("platform"))
+            assertEquals(0L, request.body!!.contentLength())
+            """{"status":1,"data":{"song_list_size":3,"song_list":[{"songname":"A - B","author_name":"Singer",
+                "hash":"$kgHash","album_id":"24","time_length":183,"album_audio_id":"5678",
+                "sizable_cover":"http://imge.kugou.com/stdmusic/{size}/cover.jpg"},
+                {"filename":"Singer - Duplicate","hash":"${kgHash.lowercase()}"},
+                {"filename":"Other - Title","hash_128":"${kgHash.reversed()}"}]}}"""
+        }
+        val guest = PartnerPlaylists(PartnerMusicPlatform.KUGOU, http) { emptyMap() }
+        val songs = guest.kugouDailySongs()
+        assertNull(requests.first().header("Cookie"))
+        assertNull(requests.first().url.queryParameter("token"))
+        assertEquals(listOf("A - B", "Title"), songs.map { it.name })
+        assertEquals(183000L, songs.first().durationMs)
+        assertEquals("https://imge.kugou.com/stdmusic/400/cover.jpg", songs.first().coverUrl)
+        assertEquals(kgHash, songs.first().audioId)
+        assertEquals("kugou", songs.first().channelId)
+        assertEquals("Other", songs.last().artist)
+        val account = PartnerPlaylists(PartnerMusicPlatform.KUGOU, http) { mapOf("userid" to "123", "token" to "test") }
+        account.kugouDailySongs()
+        assertEquals("123", requests.last().url.queryParameter("userid"))
+        assertEquals("test", requests.last().url.queryParameter("token"))
+    }
+
+    @Test fun `Kuwo uid aliases and empty public catalog use dedicated account list without leaking display name`() = runBlocking<Unit> {
+        val ops = mutableListOf<String?>()
+        val http = client { request ->
+            val url = request.url
+            ops += url.queryParameter("op")
+            assertEquals("123", url.queryParameter("uid"))
+            assertFalse(request.header("Cookie").orEmpty().contains("uname3="))
+            if (ops.size == 1) """{"result":"ok","total":0,"plist":[]}""" else {
+                assertEquals("fixture", url.queryParameter("sid"))
+                """{"result":"ok","musiclist":[{"listid":"7","name":"Private","count":4,"uid":"123","type":"GENERAL"},
+                    {"pid":8,"title":"Likes","type":"MYFAVORITE"}]}"""
+            }
+        }
+        val api = PartnerPlaylists(PartnerMusicPlatform.KUWO, http) {
+            mapOf("uid" to "123", "websid" to "fixture_suffix", "uname3" to "昵称")
+        }
+        val result = api.lists()
+        assertEquals(listOf("getlistbyuid", "getlist"), ops)
+        assertEquals(2, result.size)
+        assertEquals(4, result.single { it.writable }.count)
+    }
+
+    @Test fun `session changes abort daily loads and account mismatches cannot choose a fallback`() = runBlocking<Unit> {
+        var cookies = mapOf("userid" to "1", "token" to "test")
+        var calls = 0
+        val api = PartnerPlaylists(PartnerMusicPlatform.KUGOU, client { request ->
+            calls++
+            if (request.url.encodedPath.contains("recommend")) cookies = emptyMap()
+            """{"status":1,"data":{"userid":2,"lists":[],"song_list":[]}}"""
+        }) { cookies }
+        assertEquals(PlaylistIssue.CHANGED, (runCatching { api.lists() }.exceptionOrNull() as PlaylistSyncException).issue)
+        assertEquals(PlaylistIssue.CHANGED, (runCatching { api.kugouDailySongs() }.exceptionOrNull() as PlaylistSyncException).issue)
+        assertEquals(2, calls)
     }
 
     @Test fun `Kuwo own playlist uses track-only operations and blocks collections and stale sessions`() = runBlocking<Unit> {
@@ -222,6 +332,49 @@ class PartnerCatalogTest {
         assertFalse(api.read(target).complete)
         last = ""
         assertFalse(api.read(target).complete)
+    }
+
+    @Test fun `Kugou falls back to v5 for unsupported song pages and refuses unrelated lists`() = runBlocking<Unit> {
+        val paths = mutableListOf<String>()
+        var id = 7L
+        val api = PartnerPlaylists(PartnerMusicPlatform.KUGOU, client { request ->
+            paths += request.url.encodedPath
+            when (request.url.encodedPath) {
+                "/v4/get_list_all_file" -> "<html>unsupported</html>"
+                "/v5/get_list_all_file" -> """{"status":1,"data":{"count":1,"listid":$id,"song_list":[{"filename":"A - B","hash":"$kgHash"}]}}"""
+                else -> error("unexpected path")
+            }
+        }) { mapOf("userid" to "123", "token" to "fixture") }
+        val target = PartnerList(api.platform, 7, "Test", cloud = true)
+        assertEquals("B", api.read(target).tracks.single().song.name)
+        assertEquals(listOf("/v4/get_list_all_file", "/v5/get_list_all_file"), paths)
+        id = 8L
+        assertEquals(PlaylistIssue.CHANGED, (runCatching { api.read(target) }.exceptionOrNull() as PlaylistSyncException).issue)
+    }
+
+    @Test fun `Kuwo refuses expired web sessions and reports failed catalog bodies separately from empty lists`() = runBlocking<Unit> {
+        var response = """{"result":"fail","reason":"INVALID_SID","plist":[]}"""
+        var requests = 0
+        val api = PartnerPlaylists(PartnerMusicPlatform.KUWO, client {
+            requests++
+            response
+        }) { mapOf("kw_uid" to "111", "kw_sid" to "fixture") }
+        assertEquals(PlaylistIssue.LOGIN, (runCatching { api.lists() }.exceptionOrNull() as PlaylistSyncException).issue)
+        assertEquals(1, requests)
+        response = """{"result":"ok","plist":[{"title":"missing id"}]}"""
+        assertEquals(PlaylistIssue.FORMAT, (runCatching { api.lists() }.exceptionOrNull() as PlaylistSyncException).issue)
+        assertEquals(3, requests)
+        response = """{"result":"ok","plist":[]}"""
+        assertTrue(api.lists().isEmpty())
+    }
+
+    @Test fun `invalid saved login never causes a guest recommendation request`() = runBlocking<Unit> {
+        val api = PartnerPlaylists(PartnerMusicPlatform.KUGOU, client { error("no guest requests") }) {
+            mapOf("KuGoo" to "KugooID=999", "userid" to "123", "t" to "wrong-account")
+        }
+        assertTrue(api.hasSavedAccount)
+        assertFalse(api.signedIn)
+        assertEquals(PlaylistIssue.LOGIN, (runCatching { api.kugouDailySongs() }.exceptionOrNull() as PlaylistSyncException).issue)
     }
 
     @Test fun `anonymous clients cannot read an account catalog or write a guessed target`() = runBlocking<Unit> {

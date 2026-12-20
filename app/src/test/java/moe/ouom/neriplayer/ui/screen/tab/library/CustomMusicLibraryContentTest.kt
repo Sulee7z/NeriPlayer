@@ -7,9 +7,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import moe.ouom.neriplayer.data.model.settings.appearance.UiStyle
+import moe.ouom.neriplayer.ui.screen.playlist.KUGOU_DAILY_ID
 import moe.ouom.neriplayer.ui.theme.NeriTheme
 import moe.ouom.neriplayer.ui.viewmodel.tab.PlaylistSummary
 import org.junit.Assert.assertEquals
@@ -55,6 +57,36 @@ class CustomMusicLibraryContentTest {
         }
         compose.onNodeWithText("Connection failed").assertIsDisplayed()
         compose.onNodeWithText("刷新").performClick()
+        compose.runOnIdle { assertEquals(1, retries) }
+    }
+
+    @Test fun dailySongsRemainAvailableOnCatalogFailure() {
+        val daily = PlaylistSummary(KUGOU_DAILY_ID, "酷狗每日推荐", "", 0, 0, "kugou", "digest")
+        var opened: PlaylistSummary? = null
+        compose.setContent {
+            Surface {
+                CustomMusicLibraryContent(emptyList(), rememberLazyListState(), false, "歌单加载失败",
+                    false, {}, { opened = it }, daily, accountLibrary = true)
+            }
+        }
+        compose.onNodeWithText("我的歌单").assertIsDisplayed()
+        compose.onNodeWithText("热门歌单").assertDoesNotExist()
+        compose.onNodeWithText("歌单加载失败").assertIsDisplayed()
+        compose.onNodeWithText("酷狗每日推荐").performClick()
+        compose.runOnIdle { assertEquals(daily, opened) }
+    }
+
+    @Test fun accountLibraryCanBeRefreshedAfterSuccess() {
+        var retries = 0
+        val list = PlaylistSummary(7L, "Private", "", 0L, 23, "kuwo", "digest")
+        compose.setContent {
+            Surface {
+                CustomMusicLibraryContent(listOf(list), rememberLazyListState(), false, null, false,
+                    { retries++ }, {}, accountLibrary = true)
+            }
+        }
+        compose.onNodeWithContentDescription("刷新").performClick()
+        compose.onNodeWithText("Private").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, retries) }
     }
 }

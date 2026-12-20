@@ -1,4 +1,12 @@
 <resources>
+    <string name="kugou_daily_songs">Kugou Daily Mix</string>
+    <string name="kugou_daily_account">Request recommendations with your Kugou account</string>
+    <string name="kugou_daily_guest">Guest recommendations. Sign in for your daily mix.</string>
+    <string name="partner_account_lists">My playlists</string>
+    <string name="partner_popular_lists">Popular playlists</string>
+    <string name="partner_account_relogin">Your sign-in details are missing or expired. Sign in again in account settings.</string>
+    <string name="partner_catalog_format_error">The service returned incomplete or unreadable data. Refresh to try again.</string>
+    <string name="partner_catalog_rejected">The service rejected the request (code %1$d).</string>
     <string name="partner_sync_title">Sync playlist</string>
     <string name="partner_sync_choose_platform">Choose a music service</string>
     <string name="partner_sync_choose_remote">Choose a playlist you own. The first sync combines both lists. Preview searches this service by title and artist for tracks from other sources.</string>

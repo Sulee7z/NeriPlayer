@@ -12,7 +12,7 @@ import moe.ouom.neriplayer.data.model.music.partnerAudioId
 import moe.ouom.neriplayer.network.http.awaitResponse
 import moe.ouom.neriplayer.network.http.readTextBounded
 import moe.ouom.neriplayer.platform.auth.PlatformLoginCookies
-import moe.ouom.neriplayer.platform.auth.sanitizePlatformCookies
+import moe.ouom.neriplayer.platform.auth.platformCookieHeader
 import moe.ouom.neriplayer.platform.kugou.api.KugouApi
 import moe.ouom.neriplayer.platform.kuwo.api.KuwoApi
 import moe.ouom.neriplayer.platform.qq.api.QQMusicApi
@@ -43,8 +43,8 @@ data class PartnerSnapshot(val target: PartnerList, val tracks: List<PartnerTrac
     val keys = tracks.map { it.key }
 }
 
-enum class PlaylistIssue { LOGIN, CHANGED, INCOMPLETE, READ_ONLY, REJECTED, UNVERIFIED, BUSY }
-class PlaylistSyncException(val issue: PlaylistIssue) : IOException(issue.name)
+enum class PlaylistIssue { LOGIN, CHANGED, INCOMPLETE, READ_ONLY, REJECTED, UNVERIFIED, BUSY, NETWORK, FORMAT }
+class PlaylistSyncException(val issue: PlaylistIssue, val serviceCode: Int? = null) : IOException(issue.name)
 internal fun requireSync(ok: Boolean, issue: PlaylistIssue = PlaylistIssue.REJECTED) {
     if (!ok) throw PlaylistSyncException(issue)
 }
@@ -68,7 +68,7 @@ class PartnerPlaylists(
     internal val cookies: Map<String, String> = when (platform) {
         PartnerMusicPlatform.QQ -> PlatformLoginCookies.qq(original)
         PartnerMusicPlatform.KUGOU -> PlatformLoginCookies.kugou(original)
-        PartnerMusicPlatform.KUWO -> sanitizePlatformCookies(original)
+        PartnerMusicPlatform.KUWO -> PlatformLoginCookies.kuwo(original)
     }
     internal val user = (if (platform == PartnerMusicPlatform.QQ) cookies["uin"]?.trimStart('o') else cookies["userid"])
         ?.toLongOrNull()?.takeIf { it > 0L } ?: 0L
@@ -77,6 +77,7 @@ class PartnerPlaylists(
         PartnerMusicPlatform.KUGOU -> PlatformLoginCookies.hasKugou(cookies)
         PartnerMusicPlatform.KUWO -> PlatformLoginCookies.hasKuwo(cookies)
     }
+    val hasSavedAccount = original.isNotEmpty()
     override val account = MessageDigest.getInstance("SHA-256").digest("${platform.channel}:$user".toByteArray()).toHexString()
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).cookieJar(CookieJar.NO_COOKIES).callTimeout(18, TimeUnit.SECONDS).build()
@@ -139,23 +140,53 @@ class PartnerPlaylists(
         checkSession()
     }
 
-    internal suspend fun send(builder: Request.Builder, referer: String, json: String? = null): JSONObject {
+    internal suspend fun send(
+        builder: Request.Builder, referer: String, json: String? = null, requestCookies: Map<String, String> = cookies
+    ): JSONObject {
         checkSession()
         builder.header("Referer", referer).header("Cache-Control", "no-cache, no-store")
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36")
-        if (cookies.isNotEmpty()) builder.header("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+        requestCookies.platformCookieHeader().takeIf { it.isNotEmpty() }?.let { builder.header("Cookie", it) }
         if (json != null) builder.post(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
         val request = builder.build()
-        requireSync(request.url.isHttps && request.url.host in setOf("u.y.qq.com", "nplserver.kuwo.cn", "gateway.kugou.com"))
+        val allowedHost = when (platform) {
+            PartnerMusicPlatform.KUGOU -> "gateway.kugou.com"
+            PartnerMusicPlatform.KUWO -> "nplserver.kuwo.cn"
+            PartnerMusicPlatform.QQ -> "u.y.qq.com"
+        }
+        requireSync(request.url.isHttps && request.url.host == allowedHost && request.url.port == 443)
         val result = try {
             http.newCall(request).awaitResponse { response ->
-                requireSync(response.isSuccessful)
-                JSONObject(response.body.readTextBounded(4 * 1024 * 1024))
+                if (response.code == 401) throw PlaylistSyncException(PlaylistIssue.LOGIN, response.code)
+                if (!response.isSuccessful) throw PlaylistSyncException(PlaylistIssue.REJECTED, response.code)
+                val text = response.body.readTextBounded(4 * 1024 * 1024).trim().removePrefix("\uFEFF")
+                if (!text.startsWith('{')) throw PlaylistSyncException(PlaylistIssue.FORMAT)
+                JSONObject(text)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { throw PlaylistSyncException(PlaylistIssue.REJECTED) }
+        catch (error: PlaylistSyncException) { throw error }
+        catch (_: IOException) { throw PlaylistSyncException(PlaylistIssue.NETWORK) }
+        catch (_: org.json.JSONException) { throw PlaylistSyncException(PlaylistIssue.FORMAT) }
         checkSession()
         return result
+    }
+}
+
+internal val PlaylistSyncException.canTryAlternateRead: Boolean
+    get() = (issue == PlaylistIssue.FORMAT || issue == PlaylistIssue.REJECTED) &&
+        serviceCode != 401 && serviceCode != 403 && serviceCode != 429
+
+/** Only for alternate versions of a read endpoint. Never replay writes or switch accounts. */
+internal suspend fun <T> PartnerPlaylists.readCompatible(
+    preferred: suspend () -> T, alternate: suspend () -> T
+): T = try {
+    preferred()
+} catch (failure: PlaylistSyncException) {
+    if (!failure.canTryAlternateRead) throw failure
+    checkSession()
+    try { alternate() } catch (other: PlaylistSyncException) {
+        if (other.issue == PlaylistIssue.FORMAT && failure.serviceCode != null) throw failure
+        throw other
     }
 }
 

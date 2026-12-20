@@ -1,4 +1,12 @@
 <resources>
+    <string name="kugou_daily_songs">酷狗每日推荐</string>
+    <string name="kugou_daily_account">使用当前酷狗账号获取推荐</string>
+    <string name="kugou_daily_guest">当前为游客推荐，登录后可获取个人日推</string>
+    <string name="partner_account_lists">我的歌单</string>
+    <string name="partner_popular_lists">热门歌单</string>
+    <string name="partner_account_relogin">登录信息不完整或已过期。请在设置 → 第三方平台登录中重新登录。</string>
+    <string name="partner_catalog_format_error">平台返回的列表数据不完整或格式异常，请刷新重试。</string>
+    <string name="partner_catalog_rejected">平台拒绝了请求（错误码 %1$d）。</string>
     <string name="partner_sync_title">同步歌单</string>
     <string name="partner_sync_choose_platform">选择同步平台</string>
     <string name="partner_sync_choose_remote">选择自建歌单。首次同步合并两边的歌曲。预览时会用歌名和歌手在该平台搜索其他来源的歌曲。</string>

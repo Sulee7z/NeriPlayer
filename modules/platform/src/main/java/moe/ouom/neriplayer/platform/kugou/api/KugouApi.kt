@@ -35,6 +35,7 @@ import java.io.IOException
 import moe.ouom.neriplayer.platform.stream.PlatformMediaCache
 import moe.ouom.neriplayer.platform.stream.mediaUrls
 import moe.ouom.neriplayer.platform.auth.PlatformLoginCookies
+import moe.ouom.neriplayer.platform.auth.platformCookieHeader
 
 private const val TAG = "KugouApi"
 
@@ -120,53 +121,6 @@ class KugouApi(
                 throw e
             } catch (e: Exception) {
                 NPLogger.d(TAG, "热门歌单加载失败: ${e.message}")
-                emptyList()
-            }
-        }
-    }
-
-    /** 登录用户的歌单(尽力而为, 失败返回空由调用方回退热门) */
-    suspend fun getUserPlaylists(userId: String, count: Int = 30): List<KugouPlaylistSummary> {
-        if (userId.isBlank()) return emptyList()
-        return withContext(Dispatchers.IO) {
-            try {
-                val url = "https://wwwapi.kugou.com/playlist/mine"
-                    .toHttpUrl()
-                    .newBuilder()
-                    .addQueryParameter("r", "playlist/mine")
-                    .addQueryParameter("userid", userId)
-                    .addQueryParameter("page", "1")
-                    .addQueryParameter("pagesize", count.toString())
-                    .build()
-                val responseJson = execute(url.toString())
-                val root = JSONObject(responseJson)
-                val list = root.optJSONArray("playlist") ?: return@withContext emptyList()
-                buildList {
-                    for (i in 0 until list.length()) {
-                        val item = list.optJSONObject(i) ?: continue
-                        val id = item.optLong("specialid").takeIf { it > 0L }
-                            ?: item.optString("specialid").toLongOrNull()
-                            ?: continue
-                        val title = item.optString("specialname")
-                            .takeIf { it.isNotBlank() }
-                            ?: continue
-                        add(
-                            KugouPlaylistSummary(
-                                specialId = id,
-                                title = title,
-                                picUrl = item.optString("imgurl")
-                                    .replace("{size}", "400")
-                                    .takeIf { it.isNotBlank() },
-                                listenCount = item.optLong("playcount"),
-                                songCount = item.optInt("songcount")
-                            )
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                NPLogger.d(TAG, "我的歌单加载失败: ${e.message}")
                 emptyList()
             }
         }
@@ -278,17 +232,12 @@ class KugouApi(
         return if (rows.length() > (preview?.length() ?: 0)) rows else preview
     }
 
-    private fun buildCookieHeader(cookies: Map<String, String>): String {
-        if (cookies.isEmpty()) return ""
-        return cookies.entries.joinToString("; ") { (key, value) -> "$key=$value" }
-    }
-
     @Throws(IOException::class)
     private suspend fun execute(url: String, cookies: Map<String, String> = cookieProvider()): String {
         val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", KUGOU_MOBILE_UA)
-        buildCookieHeader(cookies).takeIf { it.isNotBlank() }?.let { cookieHeader ->
+        cookies.platformCookieHeader().takeIf { it.isNotBlank() }?.let { cookieHeader ->
             requestBuilder.header("Cookie", cookieHeader)
         }
         return client.newCall(requestBuilder.build()).awaitResponse { response ->
